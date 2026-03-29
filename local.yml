@@ -1,0 +1,118 @@
+version: "3.9"
+
+services:
+    api:
+        build:
+            context: .
+            dockerfile: ./docker/local/django/Dockerfile
+        command: /start
+        container_name: django-api_chat
+        volumes:
+            - .:/app
+            - static_volume_chat:/app/staticfiles
+            - media_volume_chat:/app/mediafiles
+        ports:
+            - "8005:8000"
+        env_file:
+            - ./.envs/.local/.django
+            - ./.envs/.local/.postgres
+        depends_on:
+            - postgres
+            - redis
+        networks:
+            - api-live_chat
+
+    postgres:
+        build:
+            context: .
+            dockerfile: ./docker/local/postgres/Dockerfile
+        container_name: postgres_chat
+        volumes:
+            - local_postgres_data_chat:/var/lib/postgresql/data
+            - local_postgres_data_backups_chat:/backups
+        env_file:
+            - ./.envs/.local/.postgres
+        networks:
+            - api-live_chat
+
+
+    redis:
+        image: redis:6-alpine
+        container_name: redis_chat
+        networks:
+            - api-live_chat
+
+    celery_worker:
+        build:
+            context: .
+            dockerfile: ./docker/local/django/Dockerfile
+        command: /start-celeryworker
+        container_name: celery_worker_chat
+        volumes:
+            - .:/app
+        env_file:
+            - ./.envs/.local/.django
+            - ./.envs/.local/.postgres
+        depends_on:
+            - redis
+            - postgres
+        networks:
+            - api-live_chat
+
+    flower:
+        build:
+            context: .
+            dockerfile: ./docker/local/django/Dockerfile
+        command: /start-flower
+        container_name: flower_chat
+        volumes:
+            - .:/app
+        env_file:
+            - ./.envs/.local/.django
+            - ./.envs/.local/.postgres
+        ports:
+            - "5569:5555"
+        depends_on:
+            - redis
+            - postgres
+        networks:
+            - api-live_chat
+
+    nginx:
+        restart: always
+        depends_on:
+            - api
+        volumes:
+            - static_volume_chat:/app/staticfiles
+            - media_volume_chat:/app/mediafiles
+        build:
+            context: ./docker/local/nginx
+            dockerfile: Dockerfile
+        ports:
+            - "8006:80"
+        networks:
+            - api-live_chat
+
+    pgadmin:
+        container_name: pgadmin_chat
+        image: dpage/pgadmin4
+        environment:
+            - PGADMIN_DEFAULT_EMAIL=admin@gmail.com
+            - PGADMIN_DEFAULT_PASSWORD=admin12345678
+        ports:
+            - "5007:80"
+        depends_on:
+            - postgres
+        networks:
+            - api-live_chat
+
+
+networks:
+    api-live_chat:
+        driver: bridge
+
+volumes:
+    local_postgres_data_chat: {}
+    local_postgres_data_backups_chat: {}
+    static_volume_chat: {}
+    media_volume_chat: {}

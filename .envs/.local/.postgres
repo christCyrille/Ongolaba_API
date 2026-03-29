@@ -1,0 +1,5 @@
+POSTGRES_HOST=postgres_chat
+POSTGRES_PORT=5432
+POSTGRES_DB=authors-live_chat
+POSTGRES_USER=alphaogiloe
+POSTGRES_PASSWORD=admin123456e

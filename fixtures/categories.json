@@ -1,0 +1,10 @@
+[
+  {"model": "services.category", "pk": 1, "fields": {"name": "Design & Créatif",       "slug": "design",      "icon": "🎨", "parent": null, "is_active": true, "order": 1}},
+  {"model": "services.category", "pk": 2, "fields": {"name": "Développement Web",      "slug": "development", "icon": "💻", "parent": null, "is_active": true, "order": 2}},
+  {"model": "services.category", "pk": 3, "fields": {"name": "Marketing Digital",      "slug": "marketing",   "icon": "📈", "parent": null, "is_active": true, "order": 3}},
+  {"model": "services.category", "pk": 4, "fields": {"name": "Rédaction & Traduction", "slug": "writing",     "icon": "✍️", "parent": null, "is_active": true, "order": 4}},
+  {"model": "services.category", "pk": 5, "fields": {"name": "Vidéo & Animation",      "slug": "video",       "icon": "🎬", "parent": null, "is_active": true, "order": 5}},
+  {"model": "services.category", "pk": 6, "fields": {"name": "Conseil & Business",     "slug": "business",    "icon": "💼", "parent": null, "is_active": true, "order": 6}},
+  {"model": "services.category", "pk": 7, "fields": {"name": "Data & IA",              "slug": "data",        "icon": "🤖", "parent": null, "is_active": true, "order": 7}},
+  {"model": "services.category", "pk": 8, "fields": {"name": "Audio & Musique",        "slug": "audio",       "icon": "🎵", "parent": null, "is_active": true, "order": 8}}
+]

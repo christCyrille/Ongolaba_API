@@ -1,0 +1,100 @@
+version: "3.9"
+
+services:
+  api: &api
+    build:
+      context: .
+      dockerfile: ./docker/production/django/Dockerfile
+    command: /start
+    image: authors-haven-api-evenmt
+    volumes:
+      - static_volume_evenmt:/app/staticfiles
+      - media_volume_evenmt:/app/mediafiles
+    env_file:
+      - ./.envs/.production/.django
+      - ./.envs/.production/.postgres
+    expose:
+      - "7990"
+    ports:
+      - "7990:1999"
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - networks-evenmt
+
+  redis:
+    image: redis:6-alpine
+    networks:
+      - networks-evenmt
+
+  postgres:
+    build:
+      context: .
+      dockerfile: ./docker/local/postgres/Dockerfile
+    container_name: postgres_evenmt
+    volumes:
+      - local_postgres_data_evenmt:/var/lib/postgresql/data
+      - local_postgres_data_backups_evenmt:/backups
+    env_file:
+      - ./.envs/.production/.postgres
+    networks:
+      - networks-evenmt
+
+  celery_worker:
+    <<: *api
+    image: authors-haven-celeryworker-evenmt
+    command: /start-celeryworker
+    ports:
+      - "9199:1997"
+    networks:
+      - networks-evenmt
+
+  flower:
+    <<: *api
+    image: authors-haven-flower-evenmt
+    command: /start-flower
+    ports:
+      - "8545:5555"
+    networks:
+      - networks-evenmt
+
+  pgadmin:
+    container_name: pgadmin_evenmt
+    image: dpage/pgadmin4
+    environment:
+      - PGADMIN_DEFAULT_EMAIL=admin_evenmt@gmail.com
+      - PGADMIN_DEFAULT_PASSWORD=admin12345678
+    ports:
+      - 8015:80
+    depends_on:
+      - postgres
+    networks:
+      - networks-evenmt
+
+  nginx:
+    restart: always
+    depends_on:
+      - api
+    volumes:
+      - static_volume_evenmt:/app/staticfiles
+      - media_volume_evenmt:/app/mediafiles
+    build:
+      context: ./docker/production/nginx
+      dockerfile: Dockerfile
+    ports:
+      - "4198:443"
+    environment:
+      - NGINX_DOMAIN="evenmt.com"
+    networks:
+      - networks-evenmt
+
+networks:
+  networks-evenmt:
+    driver: bridge
+
+volumes:
+  local_postgres_data_evenmt: {}
+  local_postgres_data_backups_evenmt: {}
+  static_volume_evenmt:
+  media_volume_evenmt:

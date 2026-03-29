@@ -1,0 +1,63 @@
+CELERY_BROKER=redis://redis:6379/0
+CELERY_BACKEND=redis://redis:6379/0
+
+DOMAIN=locahost:8000
+EMAIL_PORT=1025
+
+CELERY_FLOWER_USER=admin
+CELERY_FLOWER_PASSWORD=admin123456
+
+#SMTP_MAILGUN_PASSWORD=8c8b41f75a1aef4d5a6ffb5c3e4ec45e-1b3a03f6-4e2f859a
+#DOMAIN=sandboxed45fadfab3849aaaddea2bc35d6b193.mailgun.org
+#EMAIL_PORT=587
+
+SIGNING_KEY=XSm8lLNS3Jl9zrOLGBN27QjnDPmaX05PRJtnEE9B7KUToG43AzE
+
+GOOGLE_CLIENT_ID=488486495321-485dhif4ab97eukun3dj2gc0j111kadp.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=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
+GOOGLE_REDIRECT_URI=postmessage
+
+
+STRIPE_SECRET_KEY=sk_live_...        # ou sk_test_... pour les tests
+STRIPE_WEBHOOK_SECRET=whsec_...
+
+
+TINGG_CLIENT_ID=your_client_id
+TINGG_CLIENT_SECRET=your_client_secret
+TINGG_MERCHANT_CODE=your_merchant_code
+TINGG_WEBHOOK_SECRET=your_webhook_secret       # optionnel mais recommandé
+TINGG_CALLBACK_URL=https://votre-domaine.com/api/v1/account/tingg/webhook/
+
+
+
+
+# ── Django ────────────────────────────────────────────────
+SECRET_KEY=django-insecure-change-me-in-production
+DEBUG=True
+ALLOWED_HOSTS=localhost,127.0.0.1
+
+# ── Database (PostgreSQL en production) ───────────────────
+# DATABASE_URL=postgresql://user:password@localhost:5432/soluce
+
+# ── Redis (Celery + Channels) ─────────────────────────────
+REDIS_URL=redis://localhost:6379/0
+
+# ── Stripe ────────────────────────────────────────────────
+STRIPE_SECRET_KEY=sk_test_51S1YZPIjmtJA0JaMEIPyuV2u8LflbnFPJlbwd1Xv8pvm4tRp3h2V1wg7J1YNZUJrpFmTk1rNfkGwoiRVpcEz8ZSW00gw91Lm3X
+STRIPE_WEBHOOK_SECRET=whsec_ae9d422524bc8b553fba88b25e5e66ae4d73d4661e8b461c1a36bc881acaa0c7
+
+# ── Email (SendGrid en production) ────────────────────────
+EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend
+# EMAIL_HOST=smtp.sendgrid.net
+# EMAIL_HOST_USER=apikey
+# EMAIL_HOST_PASSWORD=SG...
+# EMAIL_PORT=587
+
+# ── AWS S3 (stockage media en production) ─────────────────
+# AWS_ACCESS_KEY_ID=...
+# AWS_SECRET_ACCESS_KEY=...
+# AWS_STORAGE_BUCKET_NAME=soluce-media
+# AWS_S3_REGION_NAME=eu-west-3
+
+# ── CORS ──────────────────────────────────────────────────
+CORS_ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3005
