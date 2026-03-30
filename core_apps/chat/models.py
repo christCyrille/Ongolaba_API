@@ -113,7 +113,6 @@ class Message(models.Model):
         self.save(update_fields=['is_moderated'])
 
     def to_dict(self):
-        """Sérialisation pour WebSocket."""
         threshold = settings.GHOSTIO.get('REPORT_THRESHOLD', 3)
         is_hidden = self.is_moderated or (self.report_count >= threshold)
         return {
@@ -127,9 +126,16 @@ class Message(models.Model):
             'created_at': self.created_at.isoformat(),
             'expires_at': self.expires_at.isoformat(),
             'reactions': {r.emoji: r.count for r in self.reactions.all()},
-            'media': [m.to_dict() for m in self.media.filter(is_deleted=False)],
+            # ✅ Utiliser une URL relative — le front ajoutera le domaine si besoin
+            'media': [
+                {
+                    'id': str(m.id),
+                    'url': m.file.url if m.file else None,  # URL relative /mediafiles/...
+                    'mime_type': m.mime_type,
+                }
+                for m in self.media.filter(is_deleted=False)
+            ],
         }
-
 
 class Media(models.Model):
     """Fichier média éphémère lié à un message."""

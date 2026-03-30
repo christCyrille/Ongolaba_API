@@ -5,7 +5,7 @@ from drf_yasg import openapi
 from drf_yasg.views import get_schema_view
 from rest_framework import permissions
 from django.contrib.sitemaps.views import sitemap
-
+from django.conf.urls.static import static
 
 
 schema_view = get_schema_view(
@@ -30,6 +30,11 @@ urlpatterns = [
     # ✅ Corrigé : api/v1/api/ → api/v1/chat/
     path('api/v1/chat/', include('core_apps.chat.urls')),
 ]
+
+# ✅ Servir les fichiers media en développement
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+
 
 admin.site.site_header = "Cyrille NJUGNONG API Admin"
 admin.site.site_title = "Cyrille NJUGNONG API Admin Portal"

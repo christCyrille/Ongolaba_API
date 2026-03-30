@@ -45,7 +45,8 @@ class MediaSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         if obj.file and request:
             return request.build_absolute_uri(obj.file.url)
-        return None
+        # ✅ Fallback si pas de request (WebSocket to_dict)
+        return obj.file.url if obj.file else None
 
 
 class MessageSerializer(serializers.ModelSerializer):
