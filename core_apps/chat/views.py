@@ -11,7 +11,6 @@ from django.conf import settings
 from django.utils import timezone
 from django.core.cache import cache
 import random
-import re
 import uuid
 
 from .models import Room, Message, Media, Reaction, Report
@@ -35,17 +34,17 @@ class ReactionSerializer(serializers.ModelSerializer):
 
 
 class MediaSerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(format='hex_verbose')
     url = serializers.SerializerMethodField()
 
     class Meta:
         model = Media
-        fields = ['id', 'url', 'mime_type']
+        fields = ['id', 'url', 'mime_type', 'media_type', 'thumbnail_url']
 
     def get_url(self, obj):
         request = self.context.get('request')
         if obj.file and request:
             return request.build_absolute_uri(obj.file.url)
-        # ✅ Fallback si pas de request (WebSocket to_dict)
         return obj.file.url if obj.file else None
 
 
@@ -65,8 +64,7 @@ class MessageSerializer(serializers.ModelSerializer):
     def get_is_mine(self, obj):
         request = self.context.get('request')
         if request:
-            session_id = request.session.get('session_id', '')
-            return obj.session_id == session_id
+            return obj.session_id == request.session.get('session_id', '')
         return False
 
     def to_representation(self, instance):
@@ -81,12 +79,6 @@ class MessageSerializer(serializers.ModelSerializer):
 # ─── Views ───────────────────────────────────────────────────────────────────
 
 class IdentityView(APIView):
-    """
-    Génère ou récupère l'identité anonyme de la session.
-    GET /api/identity/ → retourne le pseudo, emoji, couleur
-    POST /api/identity/regenerate/ → génère une nouvelle identité
-    """
-
     ADJECTIVES = [
         'Trading', 'Legal', 'Crypto', 'Silent', 'Dark', 'Neon',
         'Quantum', 'Ghost', 'Cyber', 'Shadow', 'Flux', 'Void',
@@ -118,17 +110,14 @@ class IdentityView(APIView):
     def get(self, request):
         if not request.session.session_key:
             request.session.create()
-
         identity = request.session.get('identity')
         if not identity:
             identity = self._generate_identity()
             request.session['identity'] = identity
             request.session['session_id'] = identity['session_id']
-
         return Response(identity)
 
     def post(self, request):
-        """Régénère une nouvelle identité."""
         identity = self._generate_identity()
         request.session['identity'] = identity
         request.session['session_id'] = identity['session_id']
@@ -136,14 +125,12 @@ class IdentityView(APIView):
 
 
 class RoomViewSet(viewsets.ReadOnlyModelViewSet):
-    """Liste des salons disponibles."""
     queryset = Room.objects.filter(is_active=True)
     serializer_class = RoomSerializer
     lookup_field = 'slug'
 
     @action(detail=True, methods=['get'])
     def messages(self, request, slug=None):
-        """Historique des messages d'un salon (pagination)."""
         room = self.get_object()
         messages = (
             Message.objects
@@ -161,8 +148,6 @@ class RoomViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class MessageViewSet(viewsets.GenericViewSet):
-    """Actions sur les messages (réactions, signalements)."""
-
     serializer_class = MessageSerializer
 
     def get_session_id(self, request):
@@ -170,58 +155,46 @@ class MessageViewSet(viewsets.GenericViewSet):
 
     @action(detail=True, methods=['post'], url_path='react')
     def react(self, request, pk=None):
-        """Ajouter une réaction emoji à un message."""
         emoji = request.data.get('emoji', '🔥')
         if len(emoji) > 10:
             return Response({'error': 'Emoji invalide'}, status=400)
-
         try:
             message = Message.objects.get(id=pk, is_deleted=False)
         except Message.DoesNotExist:
             return Response({'error': 'Message introuvable'}, status=404)
-
         reaction, _ = Reaction.objects.get_or_create(message=message, emoji=emoji)
         reaction.count += 1
         reaction.save(update_fields=['count'])
-
         return Response({'emoji': emoji, 'count': reaction.count})
 
     @action(detail=True, methods=['post'], url_path='report')
     def report(self, request, pk=None):
-        """Signaler un message."""
         session_id = self.get_session_id(request)
         reason = request.data.get('reason', '')[:200]
-
         try:
             message = Message.objects.get(id=pk, is_deleted=False)
         except Message.DoesNotExist:
             return Response({'error': 'Message introuvable'}, status=404)
-
         _, created = Report.objects.get_or_create(
             message=message,
             session_id=session_id,
             defaults={'reason': reason}
         )
-
         if not created:
             return Response({'error': 'Déjà signalé'}, status=400)
-
-        return Response({
-            'reported': True,
-            'moderated': message.is_moderated,
-        })
+        return Response({'reported': True, 'moderated': message.is_moderated})
 
 
 class MediaUploadView(APIView):
     """
-    Upload de médias éphémères.
-    POST /api/media/upload/ (multipart/form-data)
-    Limité à 10 Mo, images uniquement.
+    Upload de médias éphémères — images ET vidéos.
+    POST /api/v1/media/upload/ (multipart/form-data)
     """
     parser_classes = [MultiPartParser, FormParser]
 
-    ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
-    MAX_SIZE_BYTES = settings.GHOSTIO.get('MAX_UPLOAD_SIZE_MB', 10) * 1024 * 1024
+    # Tailles max différenciées
+    MAX_IMAGE_SIZE = settings.GHOSTIO.get('MAX_UPLOAD_SIZE_MB', 10) * 1024 * 1024
+    MAX_VIDEO_SIZE = settings.GHOSTIO.get('MAX_VIDEO_SIZE_MB', 50) * 1024 * 1024
 
     def post(self, request):
         file = request.FILES.get('file')
@@ -231,36 +204,46 @@ class MediaUploadView(APIView):
         if not file:
             return Response({'error': 'Aucun fichier fourni'}, status=400)
 
-        if file.content_type not in self.ALLOWED_TYPES:
-            return Response({'error': 'Type de fichier non autorisé'}, status=400)
+        mime = file.content_type
 
-        if file.size > self.MAX_SIZE_BYTES:
-            return Response({'error': 'Fichier trop volumineux (max 10 Mo)'}, status=400)
+        # ── Validation type ──────────────────────────────
+        if mime not in Media.ALLOWED_TYPES:
+            return Response({
+                'error': f'Type non autorisé. Acceptés : {", ".join(Media.ALLOWED_TYPES)}'
+            }, status=400)
 
+        # ── Validation taille selon type ─────────────────
+        is_video = mime in Media.ALLOWED_VIDEO_TYPES
+        max_size = self.MAX_VIDEO_SIZE if is_video else self.MAX_IMAGE_SIZE
+        max_label = f'{settings.GHOSTIO.get("MAX_VIDEO_SIZE_MB", 50)} Mo' if is_video \
+                    else f'{settings.GHOSTIO.get("MAX_UPLOAD_SIZE_MB", 10)} Mo'
+
+        if file.size > max_size:
+            return Response({'error': f'Fichier trop volumineux (max {max_label})'}, status=400)
+
+        # ── Salon ─────────────────────────────────────────
         try:
             room = Room.objects.get(slug=room_slug, is_active=True)
         except Room.DoesNotExist:
             return Response({'error': 'Salon introuvable'}, status=404)
 
-        media = Media.objects.create(
+        # ── Création ──────────────────────────────────────
+        media = Media(
             room=room,
             session_id=session_id,
-            file=file,
-            mime_type=file.content_type,
+            mime_type=mime,
             file_size=file.size,
+            media_type=Media.MEDIA_TYPE_VIDEO if is_video else Media.MEDIA_TYPE_IMAGE,
         )
+        media.file = file   # après instanciation pour que is_video soit défini pour upload_to
+        media.save()
 
         serializer = MediaSerializer(media, context={'request': request})
         return Response(serializer.data, status=201)
 
 
 class OnlineCountView(APIView):
-    """Compteurs de présence par salon."""
-
     def get(self, request):
         rooms = Room.objects.filter(is_active=True)
-        counts = {}
-        for room in rooms:
-            key = f'room:{room.slug}:online'
-            counts[room.slug] = cache.get(key, 0)
+        counts = {r.slug: cache.get(f'room:{r.slug}:online', 0) for r in rooms}
         return Response(counts)

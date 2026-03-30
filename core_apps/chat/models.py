@@ -2,7 +2,7 @@
 Models Ghost.io
 - Room : Salons thématiques
 - Message : Messages éphémères avec TTL
-- Media : Fichiers uploadés éphémères
+ - Media : Fichiers uploadés éphémères (images + vidéos)
 - Report : Système de signalement
 - Reaction : Réactions aux messages
 """
@@ -15,26 +15,23 @@ from datetime import timedelta
 
 
 def get_message_expiry():
-    """Retourne la date d'expiration d'un message (TTL configurable)."""
     ttl = settings.GHOSTIO.get('MESSAGE_TTL_HOURS', 24)
     return timezone.now() + timedelta(hours=ttl)
 
 
 def get_media_expiry():
-    """Retourne la date d'expiration d'un média."""
     ttl = settings.GHOSTIO.get('MEDIA_TTL_HOURS', 24)
     return timezone.now() + timedelta(hours=ttl)
 
 
 def media_upload_path(instance, filename):
-    """Génère un chemin de stockage sécurisé pour les médias."""
+    """Chemin sécurisé selon le type : images/ ou videos/"""
     ext = filename.rsplit('.', 1)[-1].lower()
-    return f'ephemeral/{uuid.uuid4().hex}.{ext}'
+    folder = 'videos' if instance.is_video else 'images'
+    return f'ephemeral/{folder}/{uuid.uuid4().hex}.{ext}'
 
 
 class Room(models.Model):
-    """Salon de discussion thématique."""
-
     slug = models.SlugField(unique=True, max_length=50)
     name = models.CharField(max_length=100)
     description = models.CharField(max_length=255, blank=True)
@@ -51,7 +48,6 @@ class Room(models.Model):
 
     @property
     def online_count(self):
-        """Nombre d'utilisateurs actifs (basé sur le cache Redis)."""
         from django.core.cache import cache
         return cache.get(f'room:{self.slug}:online', 0)
 
@@ -61,23 +57,18 @@ class Room(models.Model):
 
 
 class Message(models.Model):
-    """Message éphémère avec suppression automatique après TTL."""
-
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name='messages')
 
-    # Identité anonyme (pas de FK vers User)
     session_id = models.CharField(max_length=64, db_index=True)
     pseudo = models.CharField(max_length=50)
     emoji = models.CharField(max_length=10, default='👤')
     color = models.CharField(max_length=7, default='#888888')
 
-    # Contenu
     text = models.TextField(max_length=2000)
     is_deleted = models.BooleanField(default=False)
     is_moderated = models.BooleanField(default=False)
 
-    # Temporalité
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     expires_at = models.DateTimeField(default=get_message_expiry, db_index=True)
 
@@ -103,12 +94,10 @@ class Message(models.Model):
         return self.reports.filter(is_valid=True).count()
 
     def soft_delete(self):
-        """Suppression logique du message."""
         self.is_deleted = True
         self.save(update_fields=['is_deleted'])
 
     def moderate(self):
-        """Masquage par la modération automatique."""
         self.is_moderated = True
         self.save(update_fields=['is_moderated'])
 
@@ -126,21 +115,37 @@ class Message(models.Model):
             'created_at': self.created_at.isoformat(),
             'expires_at': self.expires_at.isoformat(),
             'reactions': {r.emoji: r.count for r in self.reactions.all()},
-            # ✅ Utiliser une URL relative — le front ajoutera le domaine si besoin
-            'media': [
-                {
-                    'id': str(m.id),
-                    'url': m.file.url if m.file else None,  # URL relative /mediafiles/...
-                    'mime_type': m.mime_type,
-                }
-                for m in self.media.filter(is_deleted=False)
-            ],
+            'media': [m.to_dict() for m in self.media.filter(is_deleted=False)],
         }
 
-class Media(models.Model):
-    """Fichier média éphémère lié à un message."""
 
-    ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
+class Media(models.Model):
+    """
+    Fichier média éphémère lié à un message.
+    Supporte images ET vidéos.
+    """
+
+    ALLOWED_IMAGE_TYPES = [
+        'image/jpeg',
+        'image/png',
+        'image/gif',
+        'image/webp',
+    ]
+    ALLOWED_VIDEO_TYPES = [
+        'video/mp4',
+        'video/webm',
+        'video/ogg',
+        'video/quicktime',  # .mov
+    ]
+    ALLOWED_TYPES = ALLOWED_IMAGE_TYPES + ALLOWED_VIDEO_TYPES
+
+    # Type de média
+    MEDIA_TYPE_IMAGE = 'image'
+    MEDIA_TYPE_VIDEO = 'video'
+    MEDIA_TYPE_CHOICES = [
+        (MEDIA_TYPE_IMAGE, 'Image'),
+        (MEDIA_TYPE_VIDEO, 'Vidéo'),
+    ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     message = models.ForeignKey(
@@ -149,9 +154,18 @@ class Media(models.Model):
     room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name='media')
     session_id = models.CharField(max_length=64)
 
-    file = models.ImageField(upload_to=media_upload_path)
+    # ✅ FileField au lieu de ImageField pour supporter vidéo + image
+    file = models.FileField(upload_to=media_upload_path)
+    media_type = models.CharField(
+        max_length=10,
+        choices=MEDIA_TYPE_CHOICES,
+        default=MEDIA_TYPE_IMAGE,
+    )
     mime_type = models.CharField(max_length=50)
     file_size = models.PositiveIntegerField()
+
+    # Thumbnail pour les vidéos (généré côté client ou serveur)
+    thumbnail_url = models.URLField(blank=True, null=True)
 
     is_deleted = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -162,19 +176,27 @@ class Media(models.Model):
         verbose_name_plural = 'Médias'
 
     def __str__(self):
-        return f'Media {self.id} ({self.mime_type})'
+        return f'{self.media_type.upper()} {self.id} ({self.mime_type})'
+
+    @property
+    def is_video(self):
+        return self.mime_type in self.ALLOWED_VIDEO_TYPES
+
+    @property
+    def is_image(self):
+        return self.mime_type in self.ALLOWED_IMAGE_TYPES
 
     def to_dict(self):
         return {
             'id': str(self.id),
             'url': self.file.url if self.file else None,
             'mime_type': self.mime_type,
+            'media_type': self.media_type,         # 'image' | 'video'
+            'thumbnail_url': self.thumbnail_url,   # pour preview vidéo
         }
 
 
 class Reaction(models.Model):
-    """Réactions emoji sur un message (compteur agrégé)."""
-
     message = models.ForeignKey(Message, on_delete=models.CASCADE, related_name='reactions')
     emoji = models.CharField(max_length=10)
     count = models.PositiveIntegerField(default=0)
@@ -189,8 +211,6 @@ class Reaction(models.Model):
 
 
 class Report(models.Model):
-    """Signalement d'un message par un utilisateur anonyme."""
-
     message = models.ForeignKey(Message, on_delete=models.CASCADE, related_name='reports')
     session_id = models.CharField(max_length=64)
     reason = models.CharField(max_length=200, blank=True)
@@ -198,7 +218,6 @@ class Report(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        # Un utilisateur ne peut signaler qu'une fois par message
         unique_together = ('message', 'session_id')
         verbose_name = 'Signalement'
         verbose_name_plural = 'Signalements'
@@ -208,7 +227,6 @@ class Report(models.Model):
 
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
-        # Vérifier si le seuil de modération est atteint
         threshold = settings.GHOSTIO.get('REPORT_THRESHOLD', 3)
         if self.message.report_count >= threshold:
             self.message.moderate()

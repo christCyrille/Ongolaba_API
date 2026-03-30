@@ -305,6 +305,9 @@ GHOSTIO = {
     'RATE_LIMIT_PER_MINUTE': 20,
     # Taille max des fichiers uploadés (en Mo)
     'MAX_UPLOAD_SIZE_MB': 10,
+    
+    'MAX_VIDEO_SIZE_MB': 50,
+
     # Salons par défaut
     'DEFAULT_ROOMS': [
         {'slug': 'trading-live', 'name': 'TradingLive', 'description': 'Finance & marchés en temps réel'},
