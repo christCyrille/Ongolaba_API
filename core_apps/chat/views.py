@@ -108,14 +108,16 @@ class IdentityView(APIView):
         }
 
     def get(self, request):
-        if not request.session.session_key:
-            request.session.create()
-        identity = request.session.get('identity')
-        if not identity:
-            identity = self._generate_identity()
-            request.session['identity'] = identity
-            request.session['session_id'] = identity['session_id']
-        return Response(identity)
+            if not request.session.session_key:
+                request.session.create()
+            identity = request.session.get('identity')
+            if not identity:
+                identity = self._generate_identity()
+                request.session['identity'] = identity
+                request.session['session_id'] = identity['session_id']
+                request.session.modified = True # <--- AJOUTE CECI
+                request.session.save() # <--- FORCE LA SAUVEGARDE
+            return Response(identity)
 
     def post(self, request):
         identity = self._generate_identity()
@@ -241,9 +243,12 @@ class MediaUploadView(APIView):
         serializer = MediaSerializer(media, context={'request': request})
         return Response(serializer.data, status=201)
 
-
 class OnlineCountView(APIView):
     def get(self, request):
         rooms = Room.objects.filter(is_active=True)
-        counts = {r.slug: cache.get(f'room:{r.slug}:online', 0) for r in rooms}
-        return Response(counts)
+        # On récupère la liste des pseudos stockée en cache pour chaque room
+        online_data = {
+            r.slug: cache.get(f'room:{r.slug}:users', []) 
+            for r in rooms
+        }
+        return Response(online_data)

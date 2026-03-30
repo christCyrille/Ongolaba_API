@@ -321,11 +321,33 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     # ─── Cache / Présence ────────────────────────────────────────────────────
 
+# Remplace tes méthodes de présence par celles-ci :
+
     async def update_presence(self, delta):
-        key = f'room:{self.room_slug}:online'
-        current = cache.get(key, 0)
-        new_count = max(0, current + delta)
-        cache.set(key, new_count, timeout=3600)
+        # 1. Gérer le compteur (ce que tu as déjà)
+        count_key = f'room:{self.room_slug}:online'
+        current = cache.get(count_key, 0)
+        cache.set(count_key, max(0, current + delta), timeout=3600)
+
+        # 2. Gérer la LISTE des pseudos (pour OnlineCountView)
+        users_key = f'room:{self.room_slug}:users'
+        users_list = cache.get(users_key, [])
+
+        # On récupère le pseudo depuis la session injectée par ton middleware
+        # Ton IdentityView stocke l'identité dans request.session['identity']
+        identity = self.scope.get('session', {}).get('identity', {})
+        pseudo = identity.get('pseudo')
+
+        if pseudo:
+            if delta > 0: # Connexion
+                if pseudo not in users_list:
+                    users_list.append(pseudo)
+            else: # Déconnexion
+                if pseudo in users_list:
+                    users_list.remove(pseudo)
+            
+            # On met à jour le cache
+            cache.set(users_key, users_list, timeout=3600)
 
     async def get_online_count(self):
         key = f'room:{self.room_slug}:online'
