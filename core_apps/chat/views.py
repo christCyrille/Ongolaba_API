@@ -252,3 +252,113 @@ class OnlineCountView(APIView):
             for r in rooms
         }
         return Response(online_data)
+        
+
+# Ajoutez ces éléments dans core_apps/chat/views.py
+# (à la fin du fichier existant)
+
+# ─── Contact ─────────────────────────────────────────────────────────────────
+
+class ContactView(APIView):
+    """
+    Formulaire de contact.
+    POST /api/v1/contact/
+    Body: { email?, subject, message }
+    """
+    VALID_SUBJECTS = ['bug', 'abuse', 'suggestion', 'legal', 'other']
+    MAX_MESSAGE_LEN = 2000
+
+    def post(self, request):
+        email   = request.data.get('email', '').strip()[:254]
+        subject = request.data.get('subject', '').strip()
+        message = request.data.get('message', '').strip()
+
+        # Validation
+        if not subject or not message:
+            return Response(
+                {'error': 'subject et message sont requis'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if subject not in self.VALID_SUBJECTS:
+            return Response(
+                {'error': 'Sujet invalide'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if len(message) > self.MAX_MESSAGE_LEN:
+            return Response(
+                {'error': f'Message trop long (max {self.MAX_MESSAGE_LEN} caractères)'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Anti-spam : rate limit par IP
+        ip = self._get_ip(request)
+        cache_key = f'contact_ratelimit:{ip}'
+        if cache.get(cache_key):
+            return Response(
+                {'error': 'Trop de messages. Attendez avant de renvoyer.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
+        cache.set(cache_key, True, timeout=300)  # 5 minutes entre chaque envoi
+
+        # Envoi email (utilise le backend Django configuré)
+        try:
+            from django.core.mail import send_mail
+            from django.conf import settings as django_settings
+
+            subject_labels = {
+                'bug': '[BUG]',
+                'abuse': '[ABUS]',
+                'suggestion': '[SUGGESTION]',
+                'legal': '[LEGAL]',
+                'other': '[CONTACT]',
+            }
+
+            full_subject = f"{subject_labels.get(subject, '[CONTACT]')} Ghost.io — {subject}"
+            body = f"""
+Nouveau message via le formulaire de contact Ghost.io
+
+Sujet : {subject}
+Email expéditeur : {email or 'Non renseigné'}
+IP : {ip}
+---
+
+{message}
+            """.strip()
+
+            send_mail(
+                subject=full_subject,
+                message=body,
+                from_email=django_settings.DEFAULT_FROM_EMAIL,
+                recipient_list=[django_settings.CONTACT_EMAIL],
+                fail_silently=False,
+            )
+        except Exception as e:
+            import logging
+            logger = logging.getLogger('chat')
+            logger.error(f'[Contact] Email send failed: {e}')
+            # On ne bloque pas l'utilisateur si l'email échoue en dev
+            # En prod, remonter l'erreur
+            if not django_settings.DEBUG:
+                return Response(
+                    {'error': 'Échec de l\'envoi. Réessayez plus tard.'},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE
+                )
+
+        return Response({'success': True}, status=status.HTTP_201_CREATED)
+
+    def _get_ip(self, request):
+        x_forwarded = request.META.get('HTTP_X_FORWARDED_FOR')
+        if x_forwarded:
+            return x_forwarded.split(',')[0].strip()
+        return request.META.get('REMOTE_ADDR', '0.0.0.0')
+
+
+# ─── Dans core_apps/chat/urls.py, ajoutez : ──────────────────────────────────
+# from .views import ContactView
+# path('contact/', ContactView.as_view(), name='api_contact'),
+#
+# Dans settings.py, ajoutez :
+# CONTACT_EMAIL = 'contact@ghost.io'
+# DEFAULT_FROM_EMAIL = 'noreply@ghost.io'

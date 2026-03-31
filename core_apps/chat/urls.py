@@ -20,4 +20,7 @@ urlpatterns = [
 
     # Router (rooms + messages)
     *router.urls,
+
+        # Presence
+    path('contact/', views.ContactView.as_view(), name='Contact'),
 ]

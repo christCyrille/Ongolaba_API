@@ -13,27 +13,27 @@ SECRET_KEY = env(
 
 ALLOWED_HOSTS = ["localhost", "api.meettobet.fr", "api.meettobet.fr", "0.0.0.0", "127.0.0.1", "207.244.232.38"]
 
-
-DEFAULT_FROM_EMAIL = "support@evenmt.com"
-DOMAIN = "evenmt.com"
-SITE_NAME = "evenmt"
+CONTACT_EMAIL = "njugnongcyrille@gmail.com"
+DEFAULT_FROM_EMAIL = "noreply@meettos.com"
+DOMAIN = "meettos.com"
+SITE_NAME = "meettos"
 EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
 #EMAIL_BACKEND = "djcelery_email.backends.CeleryEmailBackend"
 EMAIL_HOST = 'smtp.zoho.eu'
 EMAIL_PORT = 587
 EMAIL_USE_TLS = True
-EMAIL_HOST_USER = 'support@evenmt.com'
-EMAIL_HOST_PASSWORD = 'lj_W3afw'
+EMAIL_HOST_USER = 'noreply@meettos.com'
+EMAIL_HOST_PASSWORD = 'to5wccW@'
 
 
 STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 
 DEFAULT_FROM_EMAIL = env(
     "DJANGO_DEFAULT_FROM_EMAIL",
-    default="Evenmt Support <support@evenmt.com>",
+    default="Meettos Support <noreply@meettos.com>",
 )
 
-SITE_NAME = "Evenmt"
+SITE_NAME = "Meettos"
 
 SERVER_EMAIL = env("DJANGO_SERVER_EMAIL", default=DEFAULT_FROM_EMAIL)
 
