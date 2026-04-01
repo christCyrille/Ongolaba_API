@@ -1,6 +1,5 @@
 """
 Consumers WebSocket - Ghost.io
-Gère la communication temps réel via Django Channels
 """
 
 import json
@@ -17,11 +16,9 @@ logger = logging.getLogger('chat')
 class ChatConsumer(AsyncWebsocketConsumer):
 
     async def connect(self):
-        self.room_slug = self.scope['url_route']['kwargs']['room_slug']
+        self.room_slug      = self.scope['url_route']['kwargs']['room_slug']
         self.room_group_name = f'chat_{self.room_slug}'
-        self.session_id = self.scope.get('session_id', 'anonymous')
-        
-        logger.info(f'[WS] session_id: {self.session_id}')  # ✅ ajouter ce log
+        self.session_id     = self.scope.get('session_id', 'anonymous')
 
         room = await self.get_room(self.room_slug)
         if not room:
@@ -30,11 +27,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
         self.room = room
 
-        await self.channel_layer.group_add(
-            self.room_group_name,
-            self.channel_name
-        )
-
+        await self.channel_layer.group_add(self.room_group_name, self.channel_name)
         await self.accept()
         await self.update_presence(delta=1)
 
@@ -45,35 +38,23 @@ class ChatConsumer(AsyncWebsocketConsumer):
             'online_count': await self.get_online_count(),
         }))
 
-        await self.channel_layer.group_send(
-            self.room_group_name,
-            {
-                'type': 'presence_update',
-                'online_count': await self.get_online_count(),
-            }
-        )
+        await self.channel_layer.group_send(self.room_group_name, {
+            'type': 'presence_update',
+            'online_count': await self.get_online_count(),
+        })
 
         logger.info(f'WebSocket connected: {self.session_id[:8]} -> #{self.room_slug}')
 
     async def disconnect(self, close_code):
-        await self.channel_layer.group_discard(
-            self.room_group_name,
-            self.channel_name
-        )
-
+        await self.channel_layer.group_discard(self.room_group_name, self.channel_name)
         await self.update_presence(delta=-1)
-
         try:
-            await self.channel_layer.group_send(
-                self.room_group_name,
-                {
-                    'type': 'presence_update',
-                    'online_count': await self.get_online_count(),
-                }
-            )
+            await self.channel_layer.group_send(self.room_group_name, {
+                'type': 'presence_update',
+                'online_count': await self.get_online_count(),
+            })
         except Exception:
             pass
-
         logger.info(f'WebSocket disconnected: {self.session_id[:8]} from #{self.room_slug}')
 
     async def receive(self, text_data):
@@ -82,17 +63,14 @@ class ChatConsumer(AsyncWebsocketConsumer):
         except json.JSONDecodeError:
             return
 
-        msg_type = data.get('type')
-
         handlers = {
-            'message': self.handle_chat_message,
+            'message':  self.handle_chat_message,
             'reaction': self.handle_reaction,
-            'report': self.handle_report,
-            'typing': self.handle_typing,
-            'media': self.handle_media,
+            'report':   self.handle_report,
+            'typing':   self.handle_typing,
+            'media':    self.handle_media,
         }
-
-        handler = handlers.get(msg_type)
+        handler = handlers.get(data.get('type'))
         if handler:
             await handler(data)
 
@@ -103,10 +81,12 @@ class ChatConsumer(AsyncWebsocketConsumer):
         if not text or len(text) > 2000:
             return
 
-        pseudo = data.get('pseudo', 'Anonyme')
-        emoji = data.get('emoji', '👤')
-        color = data.get('color', '#888888')
-        media_ids = data.get('media_ids', [])  # ✅ récupérer les IDs média
+        pseudo    = data.get('pseudo', 'Anonyme')
+        emoji     = data.get('emoji', '👤')
+        color     = data.get('color', '#888888')
+        media_ids = data.get('media_ids', [])
+        # ✅ Récupérer l'ID du message parent si c'est une réponse
+        reply_to_id = data.get('reply_to_id') or None
 
         if not await self.check_rate_limit():
             await self.send(text_data=json.dumps({
@@ -117,77 +97,56 @@ class ChatConsumer(AsyncWebsocketConsumer):
             return
 
         filtered_text = await self.filter_text(text)
+        message = await self.save_message(pseudo, emoji, color, filtered_text, media_ids, reply_to_id)
 
-        # ✅ Passer media_ids à save_message
-        message = await self.save_message(pseudo, emoji, color, filtered_text, media_ids)
-
-        await self.channel_layer.group_send(
-            self.room_group_name,
-            {
-                'type': 'chat_message',
-                'message': message,
-            }
-        )
+        await self.channel_layer.group_send(self.room_group_name, {
+            'type': 'chat_message',
+            'message': message,
+        })
 
     async def handle_reaction(self, data):
         message_id = data.get('message_id')
-        emoji = data.get('emoji', '🔥')
-
+        emoji      = data.get('emoji', '🔥')
         if not message_id:
             return
-
         updated = await self.add_reaction(message_id, emoji)
         if updated:
-            await self.channel_layer.group_send(
-                self.room_group_name,
-                {
-                    'type': 'reaction_update',
-                    'message_id': str(message_id),
-                    'emoji': emoji,
-                    'count': updated,
-                }
-            )
+            await self.channel_layer.group_send(self.room_group_name, {
+                'type': 'reaction_update',
+                'message_id': str(message_id),
+                'emoji': emoji,
+                'count': updated,
+            })
 
     async def handle_report(self, data):
         message_id = data.get('message_id')
-        reason = data.get('reason', '')
-
+        reason     = data.get('reason', '')
         if not message_id:
             return
-
         result = await self.report_message(message_id, reason)
         if result and result.get('moderated'):
-            await self.channel_layer.group_send(
-                self.room_group_name,
-                {
-                    'type': 'message_moderated',
-                    'message_id': str(message_id),
-                }
-            )
+            await self.channel_layer.group_send(self.room_group_name, {
+                'type': 'message_moderated',
+                'message_id': str(message_id),
+            })
 
     async def handle_typing(self, data):
         pseudo = data.get('pseudo', 'Quelqu\'un')
-        await self.channel_layer.group_send(
-            self.room_group_name,
-            {
-                'type': 'typing_indicator',
-                'pseudo': pseudo,
-                'session_id': self.session_id,
-            }
-        )
+        await self.channel_layer.group_send(self.room_group_name, {
+            'type': 'typing_indicator',
+            'pseudo': pseudo,
+            'session_id': self.session_id,
+        })
 
     async def handle_media(self, data):
-        media_id = data.get('media_id')
+        media_id   = data.get('media_id')
         message_id = data.get('message_id')
         if media_id:
-            await self.channel_layer.group_send(
-                self.room_group_name,
-                {
-                    'type': 'media_shared',
-                    'media_id': str(media_id),
-                    'message_id': str(message_id) if message_id else None,
-                }
-            )
+            await self.channel_layer.group_send(self.room_group_name, {
+                'type': 'media_shared',
+                'media_id': str(media_id),
+                'message_id': str(message_id) if message_id else None,
+            })
 
     # ─── Handlers sortants ───────────────────────────────────────────────────
 
@@ -247,14 +206,24 @@ class ChatConsumer(AsyncWebsocketConsumer):
         messages = (
             Message.objects
             .filter(room=self.room, is_deleted=False, expires_at__gt=timezone.now())
-            .prefetch_related('reactions', 'media')  # ✅ déjà correct
+            .select_related('reply_to')          # ✅ prefetch parent
+            .prefetch_related('reactions', 'media')
             .order_by('-created_at')[:50]
         )
         return [m.to_dict() for m in reversed(list(messages))]
 
     @database_sync_to_async
-    def save_message(self, pseudo, emoji, color, text, media_ids=None):
+    def save_message(self, pseudo, emoji, color, text, media_ids=None, reply_to_id=None):
         from core_apps.chat.models import Message, Media
+
+        # ✅ Vérifier que le message parent existe dans la même room
+        parent = None
+        if reply_to_id:
+            try:
+                parent = Message.objects.get(id=reply_to_id, room=self.room, is_deleted=False)
+            except Message.DoesNotExist:
+                parent = None
+
         msg = Message.objects.create(
             room=self.room,
             session_id=self.session_id,
@@ -262,27 +231,19 @@ class ChatConsumer(AsyncWebsocketConsumer):
             emoji=emoji,
             color=color,
             text=text,
+            reply_to=parent,   # ✅ FK vers le message parent
         )
 
-        print (media_ids)
         if media_ids:
-            logger.info(f'[MEDIA] Linking {media_ids} to session {self.session_id}')
-            count = Media.objects.filter(
-                id__in=media_ids,
-                session_id=self.session_id,
-                message__isnull=True,
-            ).count()
-            logger.info(f'[MEDIA] Found {count} matching medias')  # ✅ si 0 → session mismatch
-            
             Media.objects.filter(
                 id__in=media_ids,
                 session_id=self.session_id,
                 message__isnull=True,
             ).update(message=msg)
-        # ✅ Recharger avec prefetch APRÈS le update des médias
-        msg = Message.objects.prefetch_related('reactions', 'media').get(id=msg.id)
-        return msg.to_dict()
 
+        # Recharger avec relations
+        msg = Message.objects.select_related('reply_to').prefetch_related('reactions', 'media').get(id=msg.id)
+        return msg.to_dict()
 
     @database_sync_to_async
     def add_reaction(self, message_id, emoji):
@@ -321,8 +282,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     # ─── Cache / Présence ────────────────────────────────────────────────────
 
-# Remplace tes méthodes de présence par celles-ci :
-
     async def update_presence(self, delta):
         # 1. Gérer le compteur (ce que tu as déjà)
         count_key = f'room:{self.room_slug}:online'
@@ -350,12 +309,11 @@ class ChatConsumer(AsyncWebsocketConsumer):
             cache.set(users_key, users_list, timeout=3600)
 
     async def get_online_count(self):
-        key = f'room:{self.room_slug}:online'
-        return cache.get(key, 0)
+        return cache.get(f'room:{self.room_slug}:online', 0)
 
     async def check_rate_limit(self):
         limit = settings.GHOSTIO.get('RATE_LIMIT_PER_MINUTE', 20)
-        key = f'ratelimit:{self.session_id}:{self.room_slug}'
+        key   = f'ratelimit:{self.session_id}:{self.room_slug}'
         count = cache.get(key, 0)
         if count >= limit:
             return False

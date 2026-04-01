@@ -1,10 +1,5 @@
 """
-Models Ghost.io
-- Room : Salons thématiques
-- Message : Messages éphémères avec TTL
- - Media : Fichiers uploadés éphémères (images + vidéos)
-- Report : Système de signalement
-- Reaction : Réactions aux messages
+Models Ghost.io — ajout reply_to sur Message
 """
 
 import uuid
@@ -25,7 +20,6 @@ def get_media_expiry():
 
 
 def media_upload_path(instance, filename):
-    """Chemin sécurisé selon le type : images/ ou videos/"""
     ext = filename.rsplit('.', 1)[-1].lower()
     folder = 'videos' if instance.is_video else 'images'
     return f'ephemeral/{folder}/{uuid.uuid4().hex}.{ext}'
@@ -69,6 +63,15 @@ class Message(models.Model):
     is_deleted = models.BooleanField(default=False)
     is_moderated = models.BooleanField(default=False)
 
+    # ✅ Réponse à un message parent (optionnel)
+    reply_to = models.ForeignKey(
+        'self',
+        null=True, blank=True,
+        on_delete=models.SET_NULL,  # Si le parent est supprimé, reply_to = null
+        related_name='replies',
+        db_index=True,
+    )
+
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     expires_at = models.DateTimeField(default=get_message_expiry, db_index=True)
 
@@ -104,69 +107,58 @@ class Message(models.Model):
     def to_dict(self):
         threshold = settings.GHOSTIO.get('REPORT_THRESHOLD', 3)
         is_hidden = self.is_moderated or (self.report_count >= threshold)
+
+        # ✅ Inclure un résumé du message parent si reply
+        reply_preview = None
+        if self.reply_to_id:
+            try:
+                parent = self.reply_to
+                if parent and not parent.is_deleted:
+                    parent_hidden = parent.is_moderated
+                    reply_preview = {
+                        'id':     str(parent.id),
+                        'pseudo': parent.pseudo,
+                        'emoji':  parent.emoji,
+                        'color':  parent.color,
+                        'text':   '[Masqué]' if parent_hidden else parent.text[:120],
+                    }
+            except Exception:
+                pass
+
         return {
-            'id': str(self.id),
-            'session_id': self.session_id,
-            'pseudo': self.pseudo,
-            'emoji': self.emoji,
-            'color': self.color,
-            'text': '[Masqué par la modération]' if is_hidden else self.text,
+            'id':          str(self.id),
+            'session_id':  self.session_id,
+            'pseudo':      self.pseudo,
+            'emoji':       self.emoji,
+            'color':       self.color,
+            'text':        '[Masqué par la modération]' if is_hidden else self.text,
             'is_moderated': is_hidden,
-            'created_at': self.created_at.isoformat(),
-            'expires_at': self.expires_at.isoformat(),
-            'reactions': {r.emoji: r.count for r in self.reactions.all()},
-            'media': [m.to_dict() for m in self.media.filter(is_deleted=False)],
+            'created_at':  self.created_at.isoformat(),
+            'expires_at':  self.expires_at.isoformat(),
+            'reactions':   {r.emoji: r.count for r in self.reactions.all()},
+            'media':       [m.to_dict() for m in self.media.filter(is_deleted=False)],
+            'reply_to':    reply_preview,   # ✅ null ou { id, pseudo, emoji, color, text }
         }
 
 
 class Media(models.Model):
-    """
-    Fichier média éphémère lié à un message.
-    Supporte images ET vidéos.
-    """
-
-    ALLOWED_IMAGE_TYPES = [
-        'image/jpeg',
-        'image/png',
-        'image/gif',
-        'image/webp',
-    ]
-    ALLOWED_VIDEO_TYPES = [
-        'video/mp4',
-        'video/webm',
-        'video/ogg',
-        'video/quicktime',  # .mov
-    ]
+    ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
+    ALLOWED_VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/ogg', 'video/quicktime']
     ALLOWED_TYPES = ALLOWED_IMAGE_TYPES + ALLOWED_VIDEO_TYPES
 
-    # Type de média
     MEDIA_TYPE_IMAGE = 'image'
     MEDIA_TYPE_VIDEO = 'video'
-    MEDIA_TYPE_CHOICES = [
-        (MEDIA_TYPE_IMAGE, 'Image'),
-        (MEDIA_TYPE_VIDEO, 'Vidéo'),
-    ]
+    MEDIA_TYPE_CHOICES = [(MEDIA_TYPE_IMAGE, 'Image'), (MEDIA_TYPE_VIDEO, 'Vidéo')]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    message = models.ForeignKey(
-        Message, on_delete=models.CASCADE, related_name='media', null=True, blank=True
-    )
+    message = models.ForeignKey(Message, on_delete=models.CASCADE, related_name='media', null=True, blank=True)
     room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name='media')
     session_id = models.CharField(max_length=64)
-
-    # ✅ FileField au lieu de ImageField pour supporter vidéo + image
     file = models.FileField(upload_to=media_upload_path)
-    media_type = models.CharField(
-        max_length=10,
-        choices=MEDIA_TYPE_CHOICES,
-        default=MEDIA_TYPE_IMAGE,
-    )
+    media_type = models.CharField(max_length=10, choices=MEDIA_TYPE_CHOICES, default=MEDIA_TYPE_IMAGE)
     mime_type = models.CharField(max_length=50)
     file_size = models.PositiveIntegerField()
-
-    # Thumbnail pour les vidéos (généré côté client ou serveur)
     thumbnail_url = models.URLField(blank=True, null=True)
-
     is_deleted = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField(default=get_media_expiry)
@@ -188,11 +180,11 @@ class Media(models.Model):
 
     def to_dict(self):
         return {
-            'id': str(self.id),
-            'url': self.file.url if self.file else None,
-            'mime_type': self.mime_type,
-            'media_type': self.media_type,         # 'image' | 'video'
-            'thumbnail_url': self.thumbnail_url,   # pour preview vidéo
+            'id':            str(self.id),
+            'url':           self.file.url if self.file else None,
+            'mime_type':     self.mime_type,
+            'media_type':    self.media_type,
+            'thumbnail_url': self.thumbnail_url,
         }
 
 
