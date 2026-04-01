@@ -46,16 +46,11 @@ class AntiSpamMiddleware:
     def _check_rate(self, request):
         ip = self._get_client_ip(request)
         key = f'http_ratelimit:{ip}'
-        
-        # incr() est atomique et plus performant
-        try:
-            count = cache.incr(key)
-        except ValueError:
-            # La clé n'existe pas encore
-            cache.set(key, 1, timeout=self.WINDOW)
-            count = 1
-            
-        return count <= self.RATE_LIMIT
+        count = cache.get(key, 0)
+        if count >= self.RATE_LIMIT:
+            return False
+        cache.set(key, count + 1, timeout=self.WINDOW)
+        return True
 
     def _get_client_ip(self, request):
         x_forwarded = request.META.get('HTTP_X_FORWARDED_FOR')
