@@ -21,3 +21,6 @@ DOMAIN=sandboxed45fadfab3849aaaddea2bc35d6b193.mailgun.org
 EMAIL_PORT=587
 
 SIGNING_KEY=XSm8lLNS3Jl9zrOLGBN27QjnDPmaX05PRJtnEE9B7KUToG43AzE
+
+CORS_ALLOWED_ORIGINS=https://evenmt.com,https://apichat.meettos.com
+
