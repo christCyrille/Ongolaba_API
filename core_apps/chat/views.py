@@ -76,55 +76,116 @@ class MessageSerializer(serializers.ModelSerializer):
         return data
 
 
-# ─── Views ───────────────────────────────────────────────────────────────────
+# Remplacez la classe IdentityView dans core_apps/chat/views.py par celle-ci :
+
 
 class IdentityView(APIView):
-    ADJECTIVES = [
-        'Trading', 'Legal', 'Crypto', 'Silent', 'Dark', 'Neon',
-        'Quantum', 'Ghost', 'Cyber', 'Shadow', 'Flux', 'Void',
-        'Stealth', 'Blazing', 'Arctic', 'Solar', 'Lunar', 'Iron',
+    """
+    Génère ou récupère l'identité anonyme selon le rôle (driver/passenger).
+    GET  /api/v1/identity/            → retourne l'identité courante de la session
+    POST /api/v1/identity/            → crée/régénère avec { role, emoji?, color? }
+    POST /api/v1/identity/regenerate/ → régénère (même rôle)
+    """
+
+    DRIVER_ADJECTIVES = [
+        'Fast', 'Swift', 'Turbo', 'Elite', 'Prime', 'Urban',
+        'Iron', 'Shadow', 'Ghost', 'Stealth', 'Hyper', 'Neon',
     ]
-    NOUNS = [
-        'Tiger', 'Eagle', 'Wolf', 'Fox', 'Hawk', 'Lion',
-        'Viper', 'Shark', 'Ghost', 'Phantom', 'Cipher', 'Nova',
-        'Falcon', 'Raven', 'Cobra', 'Panther', 'Storm', 'Blade',
+    DRIVER_NOUNS = [
+        'Driver', 'Rider', 'Pilot', 'Courier', 'Shuttle',
+        'Viper', 'Titan', 'Ace', 'Vector', 'Pulse',
     ]
-    EMOJIS = ['🦊','🐺','🦅','🐯','🦁','🦋','🐉','🦄','🐬','🦜','🐝','🦈']
+    DRIVER_EMOJIS = ['🚗', '🏎️', '🚕', '🚙', '🚐', '🏍️', '🚌', '🚑', '🚓', '🚒']
+
+    PASSENGER_ADJECTIVES = [
+        'Silent', 'Cyber', 'Quantum', 'Global', 'Smart',
+        'Quick', 'Cool', 'Bold', 'Slick', 'Bright',
+    ]
+    PASSENGER_NOUNS = [
+        'Nomad', 'Traveler', 'Explorer', 'Rider', 'Passenger',
+        'Maven', 'Node', 'Scout', 'Guest', 'Wanderer',
+    ]
+    PASSENGER_EMOJIS = ['🧳', '👔', '💼', '🎒', '🕶️', '💎', '🎯', '⚡', '🌟', '👤']
+
     COLORS = [
-        '#7c6af7', '#f76a8c', '#6af7c4', '#f7c26a',
-        '#6aaff7', '#f76af7', '#6af77c', '#f7a06a',
-        '#a06af7', '#6af7f7',
+        '#7c6af7', '#00d4ff', '#6af7c4', '#f76a8c', '#f7c26a',
+        '#6aaff7', '#ff0055', '#a2ff00', '#ffffff', '#a06af7',
+        '#00ff94', '#f76af7',
     ]
 
-    def _generate_identity(self):
-        adj = random.choice(self.ADJECTIVES)
-        noun = random.choice(self.NOUNS)
-        num = random.randint(10, 99)
+    VALID_ROLES = ['driver', 'passenger']
+
+    def _generate_identity(self, role='passenger', emoji=None, color=None):
+        """
+        Génère une identité.
+        Si emoji/color sont fournis (choix utilisateur), on les utilise.
+        Sinon on en génère aléatoirement.
+        """
+        if role == 'driver':
+            adj  = random.choice(self.DRIVER_ADJECTIVES)
+            noun = random.choice(self.DRIVER_NOUNS)
+            default_emoji = random.choice(self.DRIVER_EMOJIS)
+        else:
+            adj  = random.choice(self.PASSENGER_ADJECTIVES)
+            noun = random.choice(self.PASSENGER_NOUNS)
+            default_emoji = random.choice(self.PASSENGER_EMOJIS)
+
+        num = random.randint(100, 999)
+
         return {
-            'pseudo': f'{adj}{noun}_{num}',
-            'emoji': random.choice(self.EMOJIS),
-            'color': random.choice(self.COLORS),
+            'pseudo':     f'{adj}{noun}_{num}',
+            # ✅ Utiliser l'emoji/color du client s'ils sont fournis et valides
+            'emoji':      emoji if emoji else default_emoji,
+            'color':      color if color and color.startswith('#') else random.choice(self.COLORS),
+            'role':       role,
             'session_id': uuid.uuid4().hex,
         }
 
     def get(self, request):
-            if not request.session.session_key:
-                request.session.create()
-            identity = request.session.get('identity')
-            if not identity:
-                identity = self._generate_identity()
-                request.session['identity'] = identity
-                request.session['session_id'] = identity['session_id']
-                request.session.modified = True # <--- AJOUTE CECI
-                request.session.save() # <--- FORCE LA SAUVEGARDE
-            return Response(identity)
+        """Retourne l'identité stockée en session Django."""
+        if not request.session.session_key:
+            request.session.create()
 
-    def post(self, request):
-        identity = self._generate_identity()
-        request.session['identity'] = identity
-        request.session['session_id'] = identity['session_id']
+        identity = request.session.get('identity')
+        if not identity:
+            role = request.session.get('role', 'passenger')
+            identity = self._generate_identity(role)
+            request.session['identity']   = identity
+            request.session['session_id'] = identity['session_id']
+            request.session.modified = True
+            request.session.save()
+
         return Response(identity)
 
+    def post(self, request):
+        """
+        Crée ou régénère une identité.
+        Body : { role?: 'driver'|'passenger', emoji?: str, color?: str }
+
+        L'identité retournée est EXACTEMENT celle stockée en session.
+        Le frontend doit utiliser ce retour comme source de vérité.
+        """
+        current = request.session.get('identity', {})
+
+        # Rôle : priorité au body, sinon session, sinon passenger
+        role = request.data.get('role') or current.get('role', 'passenger')
+        if role not in self.VALID_ROLES:
+            role = 'passenger'
+
+        # Emoji et color optionnels depuis le client
+        emoji = request.data.get('emoji') or None
+        color = request.data.get('color') or None
+
+        identity = self._generate_identity(role, emoji=emoji, color=color)
+
+        # Sauvegarder en session Django
+        request.session['identity']   = identity
+        request.session['session_id'] = identity['session_id']
+        request.session['role']       = role
+        request.session.modified = True
+        request.session.save()
+
+        return Response(identity)
 
 class RoomViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = Room.objects.filter(is_active=True)
