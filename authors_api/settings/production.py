@@ -23,7 +23,7 @@ SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 SESSION_COOKIE_SAMESITE = 'None'
 #SECURE_HSTS_SECONDS = 31536000  # 1 an
-CORS_ALLOWED_ORIGINS  =  "apichat.meettos.com"
+CORS_ALLOWED_ORIGINS  = ["https://evenmt.com", "https://apichat.meettos.com", "https://www.evenmt.com"]
 SECURE_HSTS_PRELOAD = env.bool("DJANGO_SECURE_HSTS_PRELOAD", default=True)
 
 SECURE_CONTENT_TYPE_NOSNIFF = env.bool(
