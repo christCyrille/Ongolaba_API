@@ -208,6 +208,7 @@ CSRF_TRUSTED_ORIGINS = [
     "http://localhost:3005",
     "https://meettos.com",
     "https://www.meettos.com",
+    "https://apichat.meettos.com"
 ]
 
 
