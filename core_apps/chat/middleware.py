@@ -103,7 +103,6 @@ class SessionAuthMiddleware(BaseMiddleware):
     def _get_session_key(self, scope):
         """Extrait la clé de session depuis les cookies du WebSocket."""
         headers = dict(scope.get('headers', []))
-        cookie_name = getattr(settings, 'SESSION_COOKIE_NAME', 'sessionid')
         cookie_header = headers.get(b'cookie', b'').decode('utf-8', errors='ignore')
         cookies = {}
         for part in cookie_header.split(';'):
@@ -111,7 +110,7 @@ class SessionAuthMiddleware(BaseMiddleware):
             if '=' in part:
                 name, _, value = part.partition('=')
                 cookies[name.strip()] = value.strip()
-        return cookies.get(cookie_name)
+        return cookies.get('sessionid')
 
     @database_sync_to_async
     def _load_session(self, session_key):
