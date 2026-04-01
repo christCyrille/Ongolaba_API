@@ -11,7 +11,7 @@ then
     exit 0
 fi
 
-git archive --format tar --output ./project_meettos_chat.tar master
+git archive --format tar --output ./project_meettos_chat.tar main
 
 echo "Uploading the project.....:-)...Be Patient!"
 scp ./project_meettos_chat.tar root@144.91.122.214:/tmp/project_meettos_chat.tar
