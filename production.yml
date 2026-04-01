@@ -46,7 +46,7 @@ services:
     image: authors-haven-celeryworker-meettos_chat
     command: /start-celeryworker
     ports:
-      - "9299:1997"
+      - "1299:1997"
     networks:
       - networks-meettos_chat
 
