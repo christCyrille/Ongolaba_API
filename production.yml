@@ -6,95 +6,95 @@ services:
       context: .
       dockerfile: ./docker/production/django/Dockerfile
     command: /start
-    image: authors-haven-api-evenmt
+    image: authors-haven-api-meettos_chat
     volumes:
-      - static_volume_evenmt:/app/staticfiles
-      - media_volume_evenmt:/app/mediafiles
+      - static_volume_meettos_chat:/app/staticfiles
+      - media_volume_meettos_chat:/app/mediafiles
     env_file:
       - ./.envs/.production/.django
       - ./.envs/.production/.postgres
     expose:
       - "7990"
     ports:
-      - "7990:1999"
+      - "8990:1999"
     depends_on:
       - postgres
       - redis
     networks:
-      - networks-evenmt
+      - networks-meettos_chat
 
   redis:
     image: redis:6-alpine
     networks:
-      - networks-evenmt
+      - networks-meettos_chat
 
   postgres:
     build:
       context: .
       dockerfile: ./docker/local/postgres/Dockerfile
-    container_name: postgres_evenmt
+    container_name: postgres_meettos_chat
     volumes:
-      - local_postgres_data_evenmt:/var/lib/postgresql/data
-      - local_postgres_data_backups_evenmt:/backups
+      - local_postgres_data_meettos_chat:/var/lib/postgresql/data
+      - local_postgres_data_backups_meettos_chat:/backups
     env_file:
       - ./.envs/.production/.postgres
     networks:
-      - networks-evenmt
+      - networks-meettos_chat
 
   celery_worker:
     <<: *api
-    image: authors-haven-celeryworker-evenmt
+    image: authors-haven-celeryworker-meettos_chat
     command: /start-celeryworker
     ports:
-      - "9199:1997"
+      - "9299:1997"
     networks:
-      - networks-evenmt
+      - networks-meettos_chat
 
   flower:
     <<: *api
-    image: authors-haven-flower-evenmt
+    image: authors-haven-flower-meettos_chat
     command: /start-flower
     ports:
-      - "8545:5555"
+      - "8565:5555"
     networks:
-      - networks-evenmt
+      - networks-meettos_chat
 
   pgadmin:
-    container_name: pgadmin_evenmt
+    container_name: pgadmin_meettos_chat
     image: dpage/pgadmin4
     environment:
-      - PGADMIN_DEFAULT_EMAIL=admin_evenmt@gmail.com
+      - PGADMIN_DEFAULT_EMAIL=admin_meettos_chat@gmail.com
       - PGADMIN_DEFAULT_PASSWORD=admin12345678
     ports:
-      - 8015:80
+      - 8035:80
     depends_on:
       - postgres
     networks:
-      - networks-evenmt
+      - networks-meettos_chat
 
   nginx:
     restart: always
     depends_on:
       - api
     volumes:
-      - static_volume_evenmt:/app/staticfiles
-      - media_volume_evenmt:/app/mediafiles
+      - static_volume_meettos_chat:/app/staticfiles
+      - media_volume_meettos_chat:/app/mediafiles
     build:
       context: ./docker/production/nginx
       dockerfile: Dockerfile
     ports:
-      - "4198:443"
+      - "4298:443"
     environment:
-      - NGINX_DOMAIN="evenmt.com"
+      - NGINX_DOMAIN="meettos_chat.com"
     networks:
-      - networks-evenmt
+      - networks-meettos_chat
 
 networks:
-  networks-evenmt:
+  networks-meettos_chat:
     driver: bridge
 
 volumes:
-  local_postgres_data_evenmt: {}
-  local_postgres_data_backups_evenmt: {}
-  static_volume_evenmt:
-  media_volume_evenmt:
+  local_postgres_data_meettos_chat: {}
+  local_postgres_data_backups_meettos_chat: {}
+  static_volume_meettos_chat:
+  media_volume_meettos_chat:

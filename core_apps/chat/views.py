@@ -88,24 +88,22 @@ class IdentityView(APIView):
     """
 
     DRIVER_ADJECTIVES = [
-        'Fast', 'Swift', 'Turbo', 'Elite', 'Prime', 'Urban',
-        'Iron', 'Shadow', 'Ghost', 'Stealth', 'Hyper', 'Neon',
+        'Driver',
     ]
     DRIVER_NOUNS = [
         'Driver', 'Rider', 'Pilot', 'Courier', 'Shuttle',
         'Viper', 'Titan', 'Ace', 'Vector', 'Pulse',
     ]
-    DRIVER_EMOJIS = ['🚗', '🏎️', '🚕', '🚙', '🚐', '🏍️', '🚌', '🚑', '🚓', '🚒']
+    DRIVER_EMOJIS = ['🚗🏍️', ]
 
     PASSENGER_ADJECTIVES = [
-        'Silent', 'Cyber', 'Quantum', 'Global', 'Smart',
-        'Quick', 'Cool', 'Bold', 'Slick', 'Bright',
+        'Passenger', 
     ]
     PASSENGER_NOUNS = [
         'Nomad', 'Traveler', 'Explorer', 'Rider', 'Passenger',
         'Maven', 'Node', 'Scout', 'Guest', 'Wanderer',
     ]
-    PASSENGER_EMOJIS = ['🧳', '👔', '💼', '🎒', '🕶️', '💎', '🎯', '⚡', '🌟', '👤']
+    PASSENGER_EMOJIS = ['👤',]
 
     COLORS = [
         '#7c6af7', '#00d4ff', '#6af7c4', '#f76a8c', '#f7c26a',
@@ -133,7 +131,7 @@ class IdentityView(APIView):
         num = random.randint(100, 999)
 
         return {
-            'pseudo':     f'{adj}{noun}_{num}',
+            'pseudo':     f'{adj}_{num}',
             # ✅ Utiliser l'emoji/color du client s'ils sont fournis et valides
             'emoji':      emoji if emoji else default_emoji,
             'color':      color if color and color.startswith('#') else random.choice(self.COLORS),

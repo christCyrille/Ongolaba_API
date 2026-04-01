@@ -206,10 +206,8 @@ REST_FRAMEWORK = {
 
 CSRF_TRUSTED_ORIGINS = [
     "http://localhost:3005",
-    "http://localhost:8086",
-    "https://evenmt.com",
-    "https://my.evenmt.com",
-    "ws://localhost:8003"
+    "https://meettos.com",
+    "https://www.meettos.com",
 ]
 
 
@@ -272,12 +270,10 @@ LOGGING = {
 CORS_ORIGIN_ALLOW_ALL = False
 CORS_ALLOW_CREDENTIALS = True
 CORS_ORIGIN_WHITELIST = (
-    'https://evenmt.com',
+    'https://meettos.com',
     'http://localhost:3005',
-    'http://localhost:8003',
     'https://accounts.google.com',
-    "https://my.evenmt.com",
-    "ws://localhost:8003"
+    "https://www.meettos.com",
 )
 
 

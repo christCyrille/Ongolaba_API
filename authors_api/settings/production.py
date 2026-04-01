@@ -4,13 +4,13 @@ from .base import env
 SECRET_KEY = env("DJANGO_SECRET_KEY")
 DEBUG = True
 
-ALLOWED_HOSTS = ["evenmt.com", "0.0.0.0", "api.evenmt.com", "www.evenmt.com"]
+ALLOWED_HOSTS = ["evenmt.com", "0.0.0.0", "apichat.meettos.com", "www.evenmt.com"]
 ADMIN_URL = env("DJANGO_ADMIN_URL")
 
 DATABASES = {"default": env.db("DATABASE_URL")}
 DATABASES["default"]["ATOMIC_REQUESTS"] = True
 
-SITE_URL=('https://evenmt.com/')
+SITE_URL=('https://meettos.com/')
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
@@ -36,31 +36,35 @@ SECURE_HSTS_INCLUDE_SUBDOMAINS = env.bool(
 
 STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 
+
+CONTACT_EMAIL = "njugnongcyrille@gmail.com"
+DEFAULT_FROM_EMAIL = "noreply@meettos.com"
+DOMAIN = "meettos.com"
+SITE_NAME = "meettos"
+EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+#EMAIL_BACKEND = "djcelery_email.backends.CeleryEmailBackend"
+EMAIL_HOST = 'smtp.zoho.eu'
+EMAIL_PORT = 587
+EMAIL_USE_TLS = True
+EMAIL_HOST_USER = 'noreply@meettos.com'
+EMAIL_HOST_PASSWORD = 'to5wccW@'
+
+
+STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
+
 DEFAULT_FROM_EMAIL = env(
     "DJANGO_DEFAULT_FROM_EMAIL",
-    default="Evenmt Support <support@evenmt.com>",
+    default="Meettos Support <noreply@meettos.com>",
 )
 
-SITE_NAME = "Evenmt"
+SITE_NAME = "Meettos"
 
 SERVER_EMAIL = env("DJANGO_SERVER_EMAIL", default=DEFAULT_FROM_EMAIL)
 
 EMAIL_SUBJECT_PREFIX = env(
     "DJANGO_EMAIL_SUBJECT_PREFIX",
-    default="[Evenmt Support]",
+    default="[Authors Noel]",
 )
-
-
-DEFAULT_FROM_EMAIL = "support@evenmt.com"
-DOMAIN = "evenmt.com"
-SITE_NAME = "evenmt"
-#EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
-EMAIL_BACKEND = "djcelery_email.backends.CeleryEmailBackend"
-EMAIL_HOST = 'smtp.zoho.eu'
-EMAIL_PORT = 587
-EMAIL_USE_TLS = True
-EMAIL_HOST_USER = 'support@evenmt.com'
-EMAIL_HOST_PASSWORD = 'lj_W3afw'
 
 # settings.py
 
