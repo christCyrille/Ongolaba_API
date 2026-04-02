@@ -6,6 +6,7 @@ from core_apps.chat.middleware import SessionAuthMiddleware
 import core_apps.chat.routing
 
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'authors_api.settings')
+
 django_asgi_app = get_asgi_application()
 
 from django.conf import settings
@@ -55,3 +56,4 @@ application = ProtocolTypeRouter({
         )
     ),
 })
+
