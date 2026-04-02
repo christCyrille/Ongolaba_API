@@ -3,7 +3,7 @@
 
 git add .
 
-git commit -m "V pour contabo"
+git commit -m "La version precedant marche bien en prod"
 
 if [ -z "144.91.122.214" ]
 then
