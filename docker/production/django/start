@@ -9,6 +9,11 @@ python3 /app/manage.py collectstatic --no-input
 #python3 /app/manage.py rebuild_index
 #python3 /app/manage.py runsslserver
 
-uvicorn authors_api.asgi:application --host 0.0.0.0 --port 1999
+#uvicorn authors_api.asgi:application --host 0.0.0.0 --port 1999
 #daphne -b 0.0.0.0 -p 1999 authors_api.asgi:application
 #/usr/local/bin/gunicorn authors_api.wsgi --bind 0.0.0.0:1999 --chdir=/app
+uvicorn authors_api.asgi:application \
+    --host 0.0.0.0 \
+    --port 1999 \
+    --ws websockets \
+    --workers 2

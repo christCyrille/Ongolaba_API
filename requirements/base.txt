@@ -46,4 +46,5 @@ pyotp
 google_auth_oauthlib
 decouple
 django-cleanup==8.0.0
-uvicorn
+uvicorn[standard]
+websockets
