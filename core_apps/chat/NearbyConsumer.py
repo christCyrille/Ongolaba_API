@@ -1,7 +1,7 @@
 """
-NearbyConsumer — WebSocket géolocalisation + contacts
-Utilise un Set Redis pour tracker les sessions actives.
-Pas de scan Redis — compatible avec tous les backends cache Django.
+NearbyConsumer — gère les utilisateurs avec ET sans géolocalisation.
+- Avec position GPS → filtre par rayon + tri par distance
+- Sans position GPS → retourne tous les utilisateurs actifs, sans distance
 """
 
 import json
@@ -13,13 +13,12 @@ from django.core.cache import cache
 
 logger = logging.getLogger('chat')
 
-NEARBY_TTL      = 120           # Secondes avant expiration (utilisateur inactif)
-NEARBY_PREFIX   = 'nearby_v2:'  # Clé de chaque utilisateur
-ACTIVE_SESSIONS = 'nearby_active_sessions'  # Set des sessions actives
+NEARBY_TTL      = 120
+NEARBY_PREFIX   = 'nearby_v2:'
+ACTIVE_SESSIONS = 'nearby_active_sessions'
 
 
 def haversine_km(lat1, lng1, lat2, lng2):
-    """Distance en km entre deux coordonnées GPS (formule de Haversine)."""
     R = 6371
     d_lat = math.radians(lat2 - lat1)
     d_lng = math.radians(lng2 - lng1)
@@ -40,113 +39,111 @@ class NearbyConsumer(AsyncWebsocketConsumer):
     async def disconnect(self, close_code):
         await self._remove_from_active(self.session_id)
         cache.delete(f'{NEARBY_PREFIX}{self.session_id}')
-        logger.info(f'[Nearby] Disconnected + removed: {self.session_id[:8]}')
+        logger.info(f'[Nearby] Disconnected: {self.session_id[:8]}')
 
     async def receive(self, text_data):
         try:
             data = json.loads(text_data)
         except json.JSONDecodeError:
             return
-
         if data.get('type') == 'update_position':
             await self.handle_update_position(data)
 
     async def handle_update_position(self, data):
-        try:
-            lat = float(data['lat'])
-            lng = float(data['lng'])
-        except (KeyError, ValueError, TypeError):
-            logger.warning(f'[Nearby] Invalid position data from {self.session_id[:8]}')
-            return
-
+        session_id    = data.get('session_id') or self.session_id
         share_position = data.get('share_position', True)
+        no_position    = data.get('no_position', False)
 
+        # ── Extraire les coordonnées (peuvent être None) ──────────────────────
+        lat = None
+        lng = None
+        if not no_position:
+            try:
+                lat = float(data['lat']) if data.get('lat') is not None else None
+                lng = float(data['lng']) if data.get('lng') is not None else None
+            except (ValueError, TypeError):
+                lat = lng = None
+
+        has_position = lat is not None and lng is not None
+
+        # ── Si le partage de position est désactivé → retirer du cache ───────
         if not share_position:
-            # Utilisateur a désactivé le partage → le retirer
-            await self._remove_from_active(self.session_id)
-            cache.delete(f'{NEARBY_PREFIX}{self.session_id}')
+            await self._remove_from_active(session_id)
+            cache.delete(f'{NEARBY_PREFIX}{session_id}')
             await self.send(text_data=json.dumps({
-                'type': 'nearby_users', 'users': [], 'total': 0
+                'type': 'nearby_users', 'users': [], 'total': 0,
+                'no_position': True,
             }))
             return
 
-        session_id = data.get('session_id') or self.session_id
-        radius_km  = float(data.get('radius_km', 15))
-
-        # ── Construire le profil complet ──────────────────────────────────────
+        # ── Construire le profil ──────────────────────────────────────────────
         share_contact = bool(data.get('share_contact', True))
         user_data = {
-            'lat':           lat,
+            'lat':           lat,         # None si pas de GPS
             'lng':           lng,
-            'accuracy':      float(data.get('accuracy') or 100),
-            'role':          str(data.get('role') or 'passenger')[:20],
+            'accuracy':      float(data.get('accuracy') or 0) if has_position else None,
+            'has_position':  has_position,
+            'role':          str(data.get('role')   or 'passenger')[:20],
             'pseudo':        str(data.get('pseudo') or 'Anonyme')[:50],
-            'emoji':         str(data.get('emoji') or '👤')[:10],
-            'color':         str(data.get('color') or '#888888')[:10],
+            'emoji':         str(data.get('emoji')  or '👤')[:10],
+            'color':         str(data.get('color')  or '#888888')[:10],
             'session_id':    str(session_id)[:64],
             'description':   str(data.get('description') or '')[:150],
             'share_contact': share_contact,
-            # Contact — stocké uniquement si partagé
-            'name':          str(data.get('name') or '')[:60]     if share_contact else '',
-            'phone':         str(data.get('phone') or '')[:20]    if share_contact else '',
-            'whatsapp':      str(data.get('whatsapp') or '')[:20] if share_contact else '',
+            'name':          str(data.get('name')     or '')[:60]  if share_contact else '',
+            'phone':         str(data.get('phone')    or '')[:20]  if share_contact else '',
+            'whatsapp':      str(data.get('whatsapp') or '')[:20]  if share_contact else '',
         }
 
         # ── Stocker en cache ──────────────────────────────────────────────────
         cache.set(f'{NEARBY_PREFIX}{session_id}', user_data, timeout=NEARBY_TTL)
-
-        # ── Ajouter à la liste des sessions actives ───────────────────────────
         await self._add_to_active(session_id)
 
         logger.info(
-            f'[Nearby] Position stored for {session_id[:8]} '
-            f'({user_data["role"]}) at ({lat:.4f}, {lng:.4f})'
+            f'[Nearby] Stored {session_id[:8]} ({user_data["role"]}) '
+            f'pos={has_position} lat={lat} lng={lng}'
         )
 
-        # ── Récupérer les utilisateurs à proximité ────────────────────────────
-        nearby = await self._get_nearby_users(lat, lng, radius_km, session_id)
+        # ── Récupérer les utilisateurs ────────────────────────────────────────
+        radius_km = float(data.get('radius_km', 15))
+        nearby = await self._get_nearby_users(lat, lng, radius_km, session_id, has_position)
 
-        logger.info(f'[Nearby] Found {len(nearby)} users near {session_id[:8]}')
+        logger.info(f'[Nearby] Returning {len(nearby)} users to {session_id[:8]}')
 
         await self.send(text_data=json.dumps({
-            'type':  'nearby_users',
-            'users': nearby,
-            'total': len(nearby),
+            'type':        'nearby_users',
+            'users':       nearby,
+            'total':       len(nearby),
+            'no_position': not has_position,  # ← informe le frontend
         }))
-
-    # ─── Helpers cache (sync_to_async) ───────────────────────────────────────
 
     @database_sync_to_async
     def _add_to_active(self, session_id):
-        """Ajoute la session au Set des sessions actives."""
         sessions = cache.get(ACTIVE_SESSIONS) or set()
         sessions.add(session_id)
-        # TTL légèrement plus long que les positions individuelles
         cache.set(ACTIVE_SESSIONS, sessions, timeout=NEARBY_TTL + 30)
 
     @database_sync_to_async
     def _remove_from_active(self, session_id):
-        """Retire la session du Set."""
         sessions = cache.get(ACTIVE_SESSIONS) or set()
         sessions.discard(session_id)
         cache.set(ACTIVE_SESSIONS, sessions, timeout=NEARBY_TTL + 30)
 
     @database_sync_to_async
-    def _get_nearby_users(self, my_lat, my_lng, radius_km, my_session_id):
+    def _get_nearby_users(self, my_lat, my_lng, radius_km, my_session_id, has_position):
         """
-        Récupère tous les utilisateurs dans le rayon spécifié.
-        Utilise le Set ACTIVE_SESSIONS pour éviter le scan Redis.
+        - Si has_position=True  → filtre par rayon + distance calculée
+        - Si has_position=False → retourne TOUS les utilisateurs actifs (sans distance)
         """
-        # Récupérer la liste des sessions actives
         active_sessions = cache.get(ACTIVE_SESSIONS) or set()
 
         logger.info(
             f'[Nearby] Active sessions: {len(active_sessions)} | '
-            f'Searching within {radius_km} km of ({my_lat:.4f}, {my_lng:.4f})'
+            f'has_position={has_position}'
         )
 
-        nearby     = []
-        stale_ids  = set()  # Sessions dont les données ont expiré
+        nearby    = []
+        stale_ids = set()
 
         for sid in list(active_sessions):
             if sid == my_session_id:
@@ -154,42 +151,54 @@ class NearbyConsumer(AsyncWebsocketConsumer):
 
             user = cache.get(f'{NEARBY_PREFIX}{sid}')
             if not user:
-                # Position expirée → marquer pour nettoyage
                 stale_ids.add(sid)
                 continue
 
-            try:
-                dist = haversine_km(my_lat, my_lng, float(user['lat']), float(user['lng']))
-            except (KeyError, ValueError):
-                stale_ids.add(sid)
-                continue
+            # ── Construire l'objet visible ────────────────────────────────────
+            visible = {
+                'role':          user.get('role', 'passenger'),
+                'pseudo':        user.get('pseudo', 'Anonyme'),
+                'emoji':         user.get('emoji', '👤'),
+                'color':         user.get('color', '#888888'),
+                'session_id':    user.get('session_id', sid),
+                'description':   user.get('description', ''),
+                'share_contact': user.get('share_contact', True),
+                'has_position':  user.get('has_position', False),
+                # Coordonnées exposées seulement si l'utilisateur les a
+                'lat':           user.get('lat'),
+                'lng':           user.get('lng'),
+            }
 
-            if dist <= radius_km:
-                visible = {
-                    'lat':           user['lat'],
-                    'lng':           user['lng'],
-                    'role':          user.get('role', 'passenger'),
-                    'pseudo':        user.get('pseudo', 'Anonyme'),
-                    'emoji':         user.get('emoji', '👤'),
-                    'color':         user.get('color', '#888888'),
-                    'session_id':    user.get('session_id', sid),
-                    'description':   user.get('description', ''),
-                    'share_contact': user.get('share_contact', True),
-                    'distance_km':   round(dist, 2),
-                }
-                # N'inclure les coordonnées de contact que si autorisé
-                if user.get('share_contact', True):
-                    visible['name']     = user.get('name', '')
-                    visible['phone']    = user.get('phone', '')
-                    visible['whatsapp'] = user.get('whatsapp', '')
+            if user.get('share_contact', True):
+                visible['name']     = user.get('name', '')
+                visible['phone']    = user.get('phone', '')
+                visible['whatsapp'] = user.get('whatsapp', '')
 
-                nearby.append(visible)
+            # ── Calcul de distance si les deux ont une position ───────────────
+            if has_position and user.get('has_position') and user.get('lat') and user.get('lng'):
+                try:
+                    dist = haversine_km(my_lat, my_lng, float(user['lat']), float(user['lng']))
+                    # Filtre géographique uniquement si les deux ont une position
+                    if dist > radius_km:
+                        continue
+                    visible['distance_km'] = round(dist, 2)
+                except (ValueError, TypeError):
+                    visible['distance_km'] = None
+            else:
+                # ✅ Pas de position d'un côté ou de l'autre → inclure sans distance
+                visible['distance_km'] = None
 
-        # Nettoyer les sessions expirées du Set
+            nearby.append(visible)
+
+        # Nettoyer sessions expirées
         if stale_ids:
             active_sessions -= stale_ids
             cache.set(ACTIVE_SESSIONS, active_sessions, timeout=NEARBY_TTL + 30)
-            logger.info(f'[Nearby] Cleaned {len(stale_ids)} stale sessions')
 
-        nearby.sort(key=lambda u: u.get('distance_km', 999))
+        # Tri : utilisateurs avec distance d'abord, puis sans position
+        nearby.sort(key=lambda u: (
+            u.get('distance_km') is None,      # False (avec distance) avant True (sans)
+            u.get('distance_km') or 9999,
+        ))
+
         return nearby[:50]
