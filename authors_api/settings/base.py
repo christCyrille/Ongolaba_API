@@ -206,9 +206,9 @@ REST_FRAMEWORK = {
 
 CSRF_TRUSTED_ORIGINS = [
     "http://localhost:3005",
-    "https://meettos.com",
-    "https://www.meettos.com",
-    "https://apichat.meettos.com",
+    "https://ongolaba.com",
+    "https://www.ongolaba.com",
+    "https://api.ongolaba.com",
 ]
 
 
@@ -271,10 +271,10 @@ LOGGING = {
 CORS_ORIGIN_ALLOW_ALL = False
 CORS_ALLOW_CREDENTIALS = True
 CORS_ORIGIN_WHITELIST = (
-    'https://meettos.com',
+    'https://ongolaba.com',
     'http://localhost:3005',
     'https://accounts.google.com',
-    "https://www.meettos.com",
+    "https://www.ongolaba.com",
 )
 
 

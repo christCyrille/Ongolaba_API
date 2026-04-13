@@ -4,13 +4,13 @@ from .base import env
 SECRET_KEY = env("DJANGO_SECRET_KEY")
 DEBUG = True
 
-ALLOWED_HOSTS = ["evenmt.com", "0.0.0.0", "apichat.meettos.com", "www.evenmt.com"]
+ALLOWED_HOSTS = ["evenmt.com", "0.0.0.0", "api.ongolaba.com", "www.evenmt.com"]
 ADMIN_URL = env("DJANGO_ADMIN_URL")
 
 DATABASES = {"default": env.db("DATABASE_URL")}
 DATABASES["default"]["ATOMIC_REQUESTS"] = True
 
-SITE_URL=('https://meettos.com/')
+SITE_URL=('https://ongolaba.com/')
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
@@ -23,7 +23,7 @@ SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 SESSION_COOKIE_SAMESITE = 'None'
 #SECURE_HSTS_SECONDS = 31536000  # 1 an
-#CORS_ALLOWED_ORIGINS  = ["https://evenmt.com", "https://apichat.meettos.com", "https://www.evenmt.com"]
+#CORS_ALLOWED_ORIGINS  = ["https://evenmt.com", "https://api.ongolaba.com", "https://www.evenmt.com"]
 SECURE_HSTS_PRELOAD = env.bool("DJANGO_SECURE_HSTS_PRELOAD", default=True)
 
 SECURE_CONTENT_TYPE_NOSNIFF = env.bool(
@@ -54,10 +54,10 @@ STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 
 DEFAULT_FROM_EMAIL = env(
     "DJANGO_DEFAULT_FROM_EMAIL",
-    default="Meettos Support <noreply@meettos.com>",
+    default="Ongolaba Support <noreply@meettos.com>",
 )
 
-SITE_NAME = "Meettos"
+SITE_NAME = "Ongolaba"
 
 SERVER_EMAIL = env("DJANGO_SERVER_EMAIL", default=DEFAULT_FROM_EMAIL)
 

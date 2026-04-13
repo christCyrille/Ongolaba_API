@@ -30,10 +30,10 @@ STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 
 DEFAULT_FROM_EMAIL = env(
     "DJANGO_DEFAULT_FROM_EMAIL",
-    default="Meettos Support <noreply@meettos.com>",
+    default="Ongolaba  Support <noreply@meettos.com>",
 )
 
-SITE_NAME = "Meettos"
+SITE_NAME = "Ongolaba"
 
 SERVER_EMAIL = env("DJANGO_SERVER_EMAIL", default=DEFAULT_FROM_EMAIL)
 
