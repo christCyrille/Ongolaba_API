@@ -29,6 +29,8 @@ urlpatterns = [
     path("api/v1/auth/", include("djoser.urls.jwt")),
     # ✅ Corrigé : api/v1/api/ → api/v1/chat/
     path('api/v1/chat/', include('core_apps.chat.urls')),
+    path('api/v1/analytics/',      include('core_apps.analytics.urls')),
+
 ]
 
 # ✅ Servir les fichiers media en développement

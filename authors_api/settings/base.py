@@ -51,6 +51,7 @@ THIRD_PARTY_APPS = [
 LOCAL_APPS = [
     "core_apps.common",
      "core_apps.chat",
+      "core_apps.analytics",
 
 ]
 
