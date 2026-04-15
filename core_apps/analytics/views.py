@@ -35,7 +35,7 @@ def _delta(cur, prv):
 # ─────────────────────────────────────────────────────
 
 class TrackPageViewAPI(APIView):
-    permission_classes = [AllowAny]
+    # permission_classes = [AllowAny]
 
     def post(self, request):
         d  = request.data
@@ -60,7 +60,7 @@ class TrackPageViewAPI(APIView):
 
 
 class TrackEventAPI(APIView):
-    permission_classes = [AllowAny]
+    # permission_classes = [AllowAny]
 
     def post(self, request):
         d = request.data
@@ -76,7 +76,7 @@ class TrackEventAPI(APIView):
 
 
 class TrackMapSessionAPI(APIView):
-    permission_classes = [AllowAny]
+    # permission_classes = [AllowAny]
 
     def post(self, request):
         d = request.data
@@ -92,7 +92,7 @@ class TrackMapSessionAPI(APIView):
 
 
 class TrackRoomActivityAPI(APIView):
-    permission_classes = [AllowAny]
+    # permission_classes = [AllowAny]
 
     def post(self, request):
         d = request.data
