@@ -163,6 +163,13 @@ class NearbyConsumer(AsyncWebsocketConsumer):
 
         Retourne toujours un dict — jamais None.
         """
+        logger.info(
+                session_id
+            )
+        
+        logger.info(
+                DriverProfile.objects.filter(session_id=session_id).first()
+            )
         try:
             from core_apps.chat.models import DriverProfile
 
