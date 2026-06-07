@@ -151,6 +151,8 @@ class NearbyConsumer(AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def _get_driver_profile(self, session_id):
+        from core_apps.chat.models import DriverProfile
+
         """
         Lit DriverProfile en base et retourne is_verified + URL absolue de la photo.
 
@@ -171,7 +173,6 @@ class NearbyConsumer(AsyncWebsocketConsumer):
                 DriverProfile.objects.filter(session_id=session_id).first()
             )
         try:
-            from core_apps.chat.models import DriverProfile
 
             profile = DriverProfile.objects.filter(session_id=session_id).first()
             logger.info(
