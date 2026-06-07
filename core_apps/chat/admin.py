@@ -1,8 +1,105 @@
 # chat/admin.py
 from django.contrib import admin
-from .models import Room, Message, Media, Reaction, Report
+from .models import Room, Message, Media, DriverProfile, Report
+
+# core_apps/chat/admin.py  — remplacer/compléter le fichier existant
+from django.utils import timezone
+from django.utils.html import format_html
 
 
+@admin.register(DriverProfile)
+class DriverProfileAdmin(admin.ModelAdmin):
+    list_display   = (
+        'session_short', 'verification_status', 'id_document_type',
+        'photo_thumb', 'submitted_at', 'verified_at',
+    )
+    list_filter    = ('verification_status', 'id_document_type')
+    search_fields  = ('session_id',)
+    readonly_fields = (
+        'session_id', 'submitted_at', 'verified_at',
+        'profile_photo_preview', 'id_front_preview', 'id_back_preview',
+    )
+    actions = ['approve_drivers', 'reject_drivers']
+
+    fieldsets = (
+        ('Identité', {
+            'fields': ('session_id', 'submitted_at'),
+        }),
+        ('Photo de profil', {
+            'fields': ('profile_photo', 'profile_photo_preview'),
+        }),
+        ("Pièces d'identité", {
+            'fields': (
+                'id_document_type',
+                'id_document_front', 'id_front_preview',
+                'id_document_back',  'id_back_preview',
+            ),
+        }),
+        ('Vérification', {
+            'fields': ('verification_status', 'verified_at', 'rejection_reason'),
+        }),
+    )
+
+    # ── Colonnes personnalisées ───────────────────────────────────────────────
+    @admin.display(description='Session')
+    def session_short(self, obj):
+        return obj.session_id[:14] + '…'
+
+    @admin.display(description='Photo')
+    def photo_thumb(self, obj):
+        if obj.profile_photo:
+            return format_html(
+                '<img src="{}" style="width:40px;height:40px;'
+                'border-radius:50%;object-fit:cover;" />',
+                obj.profile_photo.url,
+            )
+        return '—'
+
+    # ── Prévisualisations en lecture seule ───────────────────────────────────
+    @admin.display(description='Aperçu photo de profil')
+    def profile_photo_preview(self, obj):
+        if obj.profile_photo:
+            return format_html(
+                '<img src="{}" style="max-width:200px;border-radius:8px;" />',
+                obj.profile_photo.url,
+            )
+        return '—'
+
+    @admin.display(description='Recto pièce identité')
+    def id_front_preview(self, obj):
+        if obj.id_document_front:
+            return format_html(
+                '<img src="{}" style="max-width:400px;border-radius:6px;" />',
+                obj.id_document_front.url,
+            )
+        return '—'
+
+    @admin.display(description='Verso pièce identité')
+    def id_back_preview(self, obj):
+        if obj.id_document_back:
+            return format_html(
+                '<img src="{}" style="max-width:400px;border-radius:6px;" />',
+                obj.id_document_back.url,
+            )
+        return '—'
+
+    # ── Actions bulk ─────────────────────────────────────────────────────────
+    @admin.action(description='✅ Approuver les chauffeurs sélectionnés')
+    def approve_drivers(self, request, queryset):
+        updated = queryset.update(
+            verification_status=DriverProfile.APPROVED,
+            verified_at=timezone.now(),
+            rejection_reason='',
+        )
+        self.message_user(request, f'{updated} chauffeur(s) approuvé(s).')
+
+    @admin.action(description='❌ Refuser les chauffeurs sélectionnés')
+    def reject_drivers(self, request, queryset):
+        updated = queryset.update(
+            verification_status=DriverProfile.REJECTED,
+            rejection_reason='Documents insuffisants ou non conformes.',
+        )
+        self.message_user(request, f'{updated} chauffeur(s) refusé(s).')
 @admin.register(Room)
 class RoomAdmin(admin.ModelAdmin):
     list_display = ['name', 'slug', 'is_active', 'message_count', 'created_at']
@@ -52,3 +149,5 @@ class MediaAdmin(admin.ModelAdmin):
     def file_size_kb(self, obj):
         return f'{obj.file_size // 1024} Ko'
     file_size_kb.short_description = 'Taille'
+
+

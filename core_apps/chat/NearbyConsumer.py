@@ -78,21 +78,28 @@ class NearbyConsumer(AsyncWebsocketConsumer):
 
         # ── Construire le profil ──────────────────────────────────────────────
         share_contact = bool(data.get('share_contact', True))
+
+        # Récupérer vérification + photo depuis la BDD
+        driver_info = await self._get_driver_profile(session_id)
+
         user_data = {
-            'lat':           lat,         # None si pas de GPS
-            'lng':           lng,
-            'accuracy':      float(data.get('accuracy') or 0) if has_position else None,
-            'has_position':  has_position,
-            'role':          str(data.get('role')   or 'passenger')[:20],
-            'pseudo':        str(data.get('pseudo') or 'Anonyme')[:50],
-            'emoji':         str(data.get('emoji')  or '👤')[:10],
-            'color':         str(data.get('color')  or '#888888')[:10],
-            'session_id':    str(session_id)[:64],
-            'description':   str(data.get('description') or '')[:150],
-            'share_contact': share_contact,
-            'name':          str(data.get('name')     or '')[:60]  if share_contact else '',
-            'phone':         str(data.get('phone')    or '')[:20]  if share_contact else '',
-            'whatsapp':      str(data.get('whatsapp') or '')[:20]  if share_contact else '',
+            'lat':               lat,
+            'lng':               lng,
+            'accuracy':          float(data.get('accuracy') or 0) if has_position else None,
+            'has_position':      has_position,
+            'role':              str(data.get('role')   or 'passenger')[:20],
+            'pseudo':            str(data.get('pseudo') or 'Anonyme')[:50],
+            'emoji':             str(data.get('emoji')  or '👤')[:10],
+            'color':             str(data.get('color')  or '#888888')[:10],
+            'session_id':        str(session_id)[:64],
+            'description':       str(data.get('description') or '')[:150],
+            'share_contact':     share_contact,
+            'name':              str(data.get('name')     or '')[:60]  if share_contact else '',
+            'phone':             str(data.get('phone')    or '')[:20]  if share_contact else '',
+            'whatsapp':          str(data.get('whatsapp') or '')[:20]  if share_contact else '',
+            # ── Vérification & photo ──────────────────────────────────────────
+            'is_verified':       driver_info.get('is_verified', False),
+            'profile_photo_url': driver_info.get('profile_photo_url'),
         }
 
         # ── Stocker en cache ──────────────────────────────────────────────────
@@ -156,17 +163,20 @@ class NearbyConsumer(AsyncWebsocketConsumer):
 
             # ── Construire l'objet visible ────────────────────────────────────
             visible = {
-                'role':          user.get('role', 'passenger'),
-                'pseudo':        user.get('pseudo', 'Anonyme'),
-                'emoji':         user.get('emoji', '👤'),
-                'color':         user.get('color', '#888888'),
-                'session_id':    user.get('session_id', sid),
-                'description':   user.get('description', ''),
-                'share_contact': user.get('share_contact', True),
-                'has_position':  user.get('has_position', False),
+                'role':              user.get('role', 'passenger'),
+                'pseudo':            user.get('pseudo', 'Anonyme'),
+                'emoji':             user.get('emoji', '👤'),
+                'color':             user.get('color', '#888888'),
+                'session_id':        user.get('session_id', sid),
+                'description':       user.get('description', ''),
+                'share_contact':     user.get('share_contact', True),
+                'has_position':      user.get('has_position', False),
                 # Coordonnées exposées seulement si l'utilisateur les a
-                'lat':           user.get('lat'),
-                'lng':           user.get('lng'),
+                'lat':               user.get('lat'),
+                'lng':               user.get('lng'),
+                # Vérification & photo de profil
+                'is_verified':       user.get('is_verified', False),
+                'profile_photo_url': user.get('profile_photo_url'),
             }
 
             if user.get('share_contact', True):
@@ -197,8 +207,26 @@ class NearbyConsumer(AsyncWebsocketConsumer):
 
         # Tri : utilisateurs avec distance d'abord, puis sans position
         nearby.sort(key=lambda u: (
-            u.get('distance_km') is None,      # False (avec distance) avant True (sans)
+            u.get('distance_km') is None,
             u.get('distance_km') or 9999,
         ))
 
         return nearby[:50]
+
+    @database_sync_to_async
+    def _get_driver_profile(self, session_id):
+        """
+        Récupère is_verified et profile_photo_url depuis DriverProfile.
+        Retourne un dict vide si le profil n'existe pas ou si l'import échoue.
+        """
+        try:
+            from core_apps.chat.models import DriverProfile
+            profile = DriverProfile.objects.filter(session_id=session_id).first()
+            if not profile:
+                return {}
+            return {
+                'is_verified':       profile.is_verified,
+                'profile_photo_url': profile.profile_photo.url if profile.profile_photo else None,
+            }
+        except Exception:
+            return {}

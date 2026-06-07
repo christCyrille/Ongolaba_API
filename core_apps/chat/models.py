@@ -7,7 +7,7 @@ from django.db import models
 from django.utils import timezone
 from django.conf import settings
 from datetime import timedelta
-
+# À ajouter dans core_apps/chat/models.py (ou votre app principale)
 
 def get_message_expiry():
     ttl = settings.GHOSTIO.get('MESSAGE_TTL_HOURS', 24)
@@ -222,3 +222,86 @@ class Report(models.Model):
         threshold = settings.GHOSTIO.get('REPORT_THRESHOLD', 3)
         if self.message.report_count >= threshold:
             self.message.moderate()
+
+
+
+
+
+class TimeStampedUUIDModel(models.Model):
+    pkid = models.BigAutoField(primary_key=True, editable=False)
+    id   = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        abstract = True
+        ordering = ["-created_at", "-updated_at"]
+
+
+class DriverProfile(TimeStampedUUIDModel):
+    """Profil chauffeur : photo + pièce d'identité + statut de vérification."""
+
+    # Lié à la session (session_id issu de l'identité anonyme)
+    session_id = models.CharField(max_length=128, unique=True, db_index=True)
+
+    # ── Photo de profil ────────────────────────────────────────────────────────
+    profile_photo = models.ImageField(
+        upload_to='drivers/photos/%Y/%m/',
+        null=True, blank=True,
+    )
+
+    # ── Pièces d'identité ─────────────────────────────────────────────────────
+    id_document_front = models.ImageField(
+        upload_to='drivers/id_docs/%Y/%m/',
+        null=True, blank=True,
+        verbose_name="Pièce d'identité (recto)",
+    )
+    id_document_back = models.ImageField(
+        upload_to='drivers/id_docs/%Y/%m/',
+        null=True, blank=True,
+        verbose_name="Pièce d'identité (verso)",
+    )
+    id_document_type = models.CharField(
+        max_length=30,
+        choices=[
+            ('national_id',   "Carte nationale d'identité"),
+            ('passport',      'Passeport'),
+            ('driving_license','Permis de conduire'),
+            ('residence',     'Titre de séjour'),
+        ],
+        default='national_id',
+    )
+
+    # ── Statut de vérification ────────────────────────────────────────────────
+    PENDING  = 'pending'
+    APPROVED = 'approved'
+    REJECTED = 'rejected'
+    STATUS_CHOICES = [
+        (PENDING,  'En attente'),
+        (APPROVED, 'Vérifié ✅'),
+        (REJECTED, 'Refusé ❌'),
+    ]
+    verification_status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default=PENDING,
+    )
+    verified_at   = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(blank=True, default='')
+
+    # ── Soumission ────────────────────────────────────────────────────────────
+    submitted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name        = 'Profil chauffeur'
+        verbose_name_plural = 'Profils chauffeurs'
+        ordering            = ['-created_at']
+
+    def __str__(self):
+        return f"Driver {self.session_id[:12]}… [{self.verification_status}]"
+
+    @property
+    def is_verified(self):
+        return self.verification_status == self.APPROVED
+
+    @property
+    def has_submitted_docs(self):
+        return bool(self.id_document_front)

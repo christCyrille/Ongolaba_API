@@ -13,9 +13,116 @@ from django.core.cache import cache
 import random
 import uuid
 
-from .models import Room, Message, Media, Reaction, Report
+from .models import Room, Message, Media, Reaction, Report, DriverProfile
 
 
+def _get_session_id(request):
+    """Récupère le session_id depuis le cookie ou le header."""
+    return (
+        request.COOKIES.get('sessionid')
+        or request.headers.get('X-Session-Id')
+        or request.data.get('session_id')
+        or ''
+    )
+
+
+class DriverProfileView(APIView):
+    """
+    GET  /api/v1/chat/driver/profile/
+         → Retourne le profil + statut de vérification du chauffeur.
+
+    PATCH /api/v1/chat/driver/profile/
+         → Met à jour la photo de profil.
+    """
+    parser_classes = [MultiPartParser, FormParser]
+
+    def get(self, request):
+        session_id = _get_session_id(request)
+        if not session_id:
+            return Response({'error': 'session_id manquant'}, status=400)
+
+        profile, _ = DriverProfile.objects.get_or_create(session_id=session_id)
+        return Response({
+            'session_id':          profile.session_id,
+            'verification_status': profile.verification_status,
+            'is_verified':         profile.is_verified,
+            'has_submitted_docs':  profile.has_submitted_docs,
+            'rejection_reason':    profile.rejection_reason,
+            'submitted_at':        profile.submitted_at,
+            'verified_at':         profile.verified_at,
+            'profile_photo_url': (
+                request.build_absolute_uri(profile.profile_photo.url)
+                if profile.profile_photo else None
+            ),
+        })
+
+    def patch(self, request):
+        session_id = _get_session_id(request)
+        if not session_id:
+            return Response({'error': 'session_id manquant'}, status=400)
+
+        profile, _ = DriverProfile.objects.get_or_create(session_id=session_id)
+
+        if 'profile_photo' in request.FILES:
+            profile.profile_photo = request.FILES['profile_photo']
+            profile.save(update_fields=['profile_photo', 'updated_at'])
+
+        return Response({
+            'profile_photo_url': (
+                request.build_absolute_uri(profile.profile_photo.url)
+                if profile.profile_photo else None
+            ),
+        })
+
+
+class DriverDocumentsView(APIView):
+    """
+    POST /api/v1/chat/driver/documents/
+         → Soumet les pièces d'identité pour vérification.
+         Body (multipart) :
+           - id_document_type  : 'national_id' | 'passport' | 'driving_license' | 'residence'
+           - id_document_front : fichier image
+           - id_document_back  : fichier image (optionnel selon le type)
+    """
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+        session_id = _get_session_id(request)
+        if not session_id:
+            return Response({'error': 'session_id manquant'}, status=400)
+
+        profile, _ = DriverProfile.objects.get_or_create(session_id=session_id)
+
+        # Ne pas permettre une re-soumission si déjà approuvé
+        if profile.verification_status == DriverProfile.APPROVED:
+            return Response(
+                {'error': 'Compte déjà vérifié.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        doc_type = request.data.get('id_document_type', 'national_id')
+        if doc_type not in dict(DriverProfile._meta.get_field('id_document_type').choices):
+            return Response({'error': 'Type de document invalide.'}, status=400)
+
+        if 'id_document_front' not in request.FILES:
+            return Response({'error': 'Le recto de la pièce est obligatoire.'}, status=400)
+
+        profile.id_document_type  = doc_type
+        profile.id_document_front = request.FILES['id_document_front']
+        if 'id_document_back' in request.FILES:
+            profile.id_document_back = request.FILES['id_document_back']
+
+        # Repasse en "pending" si précédemment refusé
+        profile.verification_status = DriverProfile.PENDING
+        profile.submitted_at = timezone.now()
+        profile.rejection_reason = ''
+        profile.save()
+
+        return Response({
+            'message':             'Documents soumis avec succès.',
+            'verification_status': profile.verification_status,
+            'submitted_at':        profile.submitted_at,
+        }, status=status.HTTP_201_CREATED)
 # ─── Serializers ─────────────────────────────────────────────────────────────
 
 class RoomSerializer(serializers.ModelSerializer):

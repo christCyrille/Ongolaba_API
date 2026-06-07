@@ -23,4 +23,7 @@ urlpatterns = [
 
         # Presence
     path('contact/', views.ContactView.as_view(), name='Contact'),
+
+        path('driver/profile/',   views.DriverProfileView.as_view(),   name='driver-profile'),
+    path('driver/documents/', views.DriverDocumentsView.as_view(), name='driver-documents'),
 ]
