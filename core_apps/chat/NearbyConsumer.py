@@ -10,6 +10,7 @@ import logging
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from django.core.cache import cache
+from django.conf import settings
 
 logger = logging.getLogger('chat')
 
@@ -50,11 +51,11 @@ class NearbyConsumer(AsyncWebsocketConsumer):
             await self.handle_update_position(data)
 
     async def handle_update_position(self, data):
-        session_id    = data.get('session_id') or self.session_id
+        session_id     = data.get('session_id') or self.session_id
         share_position = data.get('share_position', True)
         no_position    = data.get('no_position', False)
 
-        # ── Extraire les coordonnées (peuvent être None) ──────────────────────
+        # ── Extraire les coordonnées ──────────────────────────────────────────
         lat = None
         lng = None
         if not no_position:
@@ -66,7 +67,7 @@ class NearbyConsumer(AsyncWebsocketConsumer):
 
         has_position = lat is not None and lng is not None
 
-        # ── Si le partage de position est désactivé → retirer du cache ───────
+        # ── Partage de position désactivé → retirer du cache ─────────────────
         if not share_position:
             await self._remove_from_active(session_id)
             cache.delete(f'{NEARBY_PREFIX}{session_id}')
@@ -76,28 +77,39 @@ class NearbyConsumer(AsyncWebsocketConsumer):
             }))
             return
 
+        # ── Récupérer is_verified + profile_photo_url depuis la BDD ──────────
+        # Mis en cache 60 s pour éviter une requête DB toutes les 3 s.
+        # Invalidé immédiatement après upload photo ou approbation admin.
+        driver_cache_key = f'driver_profile_v1:{session_id}'
+        driver_info = cache.get(driver_cache_key)
+        if driver_info is None:
+            driver_info = await self._get_driver_profile(session_id)
+            cache.set(driver_cache_key, driver_info, timeout=60)
+            logger.info(
+                f'[Nearby] driver_info loaded from DB for {session_id[:8]}: '
+                f'verified={driver_info.get("is_verified")} '
+                f'photo={"yes" if driver_info.get("profile_photo_url") else "no"}'
+            )
+
         # ── Construire le profil ──────────────────────────────────────────────
         share_contact = bool(data.get('share_contact', True))
-
-        # Récupérer vérification + photo depuis la BDD
-        driver_info = await self._get_driver_profile(session_id)
 
         user_data = {
             'lat':               lat,
             'lng':               lng,
             'accuracy':          float(data.get('accuracy') or 0) if has_position else None,
             'has_position':      has_position,
-            'role':              str(data.get('role')   or 'passenger')[:20],
-            'pseudo':            str(data.get('pseudo') or 'Anonyme')[:50],
-            'emoji':             str(data.get('emoji')  or '👤')[:10],
-            'color':             str(data.get('color')  or '#888888')[:10],
+            'role':              str(data.get('role')        or 'passenger')[:20],
+            'pseudo':            str(data.get('pseudo')      or 'Anonyme')[:50],
+            'emoji':             str(data.get('emoji')       or '👤')[:10],
+            'color':             str(data.get('color')       or '#888888')[:10],
             'session_id':        str(session_id)[:64],
             'description':       str(data.get('description') or '')[:150],
             'share_contact':     share_contact,
-            'name':              str(data.get('name')     or '')[:60]  if share_contact else '',
-            'phone':             str(data.get('phone')    or '')[:20]  if share_contact else '',
-            'whatsapp':          str(data.get('whatsapp') or '')[:20]  if share_contact else '',
-            # ── Vérification & photo ──────────────────────────────────────────
+            'name':              str(data.get('name')        or '')[:60] if share_contact else '',
+            'phone':             str(data.get('phone')       or '')[:20] if share_contact else '',
+            'whatsapp':          str(data.get('whatsapp')    or '')[:20] if share_contact else '',
+            # ── Vérification & photo (issus de DriverProfile en BDD) ──────────
             'is_verified':       driver_info.get('is_verified', False),
             'profile_photo_url': driver_info.get('profile_photo_url'),
         }
@@ -108,10 +120,11 @@ class NearbyConsumer(AsyncWebsocketConsumer):
 
         logger.info(
             f'[Nearby] Stored {session_id[:8]} ({user_data["role"]}) '
-            f'pos={has_position} lat={lat} lng={lng}'
+            f'pos={has_position} verified={user_data["is_verified"]} '
+            f'photo={"yes" if user_data["profile_photo_url"] else "no"}'
         )
 
-        # ── Récupérer les utilisateurs ────────────────────────────────────────
+        # ── Récupérer les utilisateurs à proximité ────────────────────────────
         radius_km = float(data.get('radius_km', 15))
         nearby = await self._get_nearby_users(lat, lng, radius_km, session_id, has_position)
 
@@ -121,7 +134,7 @@ class NearbyConsumer(AsyncWebsocketConsumer):
             'type':        'nearby_users',
             'users':       nearby,
             'total':       len(nearby),
-            'no_position': not has_position,  # ← informe le frontend
+            'no_position': not has_position,
         }))
 
     @database_sync_to_async
@@ -135,6 +148,54 @@ class NearbyConsumer(AsyncWebsocketConsumer):
         sessions = cache.get(ACTIVE_SESSIONS) or set()
         sessions.discard(session_id)
         cache.set(ACTIVE_SESSIONS, sessions, timeout=NEARBY_TTL + 30)
+
+    @database_sync_to_async
+    def _get_driver_profile(self, session_id):
+        """
+        Lit DriverProfile en base et retourne is_verified + URL absolue de la photo.
+
+        L'URL est construite sans `request` (contexte WebSocket) :
+          settings.BASE_URL  (ex: "https://api.ongolaba.com")
+          + settings.MEDIA_URL (ex: "/mediafiles/")
+          + profile.profile_photo.name (ex: "drivers/photos/2025/06/photo.jpg")
+
+        → "https://api.ongolaba.com/mediafiles/drivers/photos/2025/06/photo.jpg"
+
+        Retourne toujours un dict — jamais None.
+        """
+        try:
+            from core_apps.chat.models import DriverProfile
+
+            profile = DriverProfile.objects.filter(session_id=session_id).first()
+
+            if not profile:
+                logger.debug(f'[Nearby] No DriverProfile for {session_id[:8]}')
+                return {'is_verified': False, 'profile_photo_url': None}
+
+            # Construire l'URL absolue sans request
+            photo_url = None
+            if profile.profile_photo and profile.profile_photo.name:
+                base  = getattr(settings, 'BASE_URL', '').rstrip('/')
+                media = settings.MEDIA_URL.rstrip('/')
+                name  = profile.profile_photo.name.lstrip('/')
+                photo_url = f"{base}{media}/{name}"
+
+            logger.info(
+                f'[Nearby] DriverProfile found for {session_id[:8]}: '
+                f'status={profile.verification_status} photo_url={photo_url}'
+            )
+
+            return {
+                'is_verified':       profile.is_verified,
+                'profile_photo_url': photo_url,
+            }
+
+        except Exception as e:
+            logger.error(
+                f'[Nearby] _get_driver_profile FAILED for {session_id[:8]}: '
+                f'{type(e).__name__}: {e}'
+            )
+            return {'is_verified': False, 'profile_photo_url': None}
 
     @database_sync_to_async
     def _get_nearby_users(self, my_lat, my_lng, radius_km, my_session_id, has_position):
@@ -171,10 +232,9 @@ class NearbyConsumer(AsyncWebsocketConsumer):
                 'description':       user.get('description', ''),
                 'share_contact':     user.get('share_contact', True),
                 'has_position':      user.get('has_position', False),
-                # Coordonnées exposées seulement si l'utilisateur les a
                 'lat':               user.get('lat'),
                 'lng':               user.get('lng'),
-                # Vérification & photo de profil
+                # ── Propagés depuis user_data stocké en cache ─────────────────
                 'is_verified':       user.get('is_verified', False),
                 'profile_photo_url': user.get('profile_photo_url'),
             }
@@ -188,14 +248,12 @@ class NearbyConsumer(AsyncWebsocketConsumer):
             if has_position and user.get('has_position') and user.get('lat') and user.get('lng'):
                 try:
                     dist = haversine_km(my_lat, my_lng, float(user['lat']), float(user['lng']))
-                    # Filtre géographique uniquement si les deux ont une position
                     if dist > radius_km:
                         continue
                     visible['distance_km'] = round(dist, 2)
                 except (ValueError, TypeError):
                     visible['distance_km'] = None
             else:
-                # ✅ Pas de position d'un côté ou de l'autre → inclure sans distance
                 visible['distance_km'] = None
 
             nearby.append(visible)
@@ -205,28 +263,10 @@ class NearbyConsumer(AsyncWebsocketConsumer):
             active_sessions -= stale_ids
             cache.set(ACTIVE_SESSIONS, active_sessions, timeout=NEARBY_TTL + 30)
 
-        # Tri : utilisateurs avec distance d'abord, puis sans position
+        # Tri : avec distance d'abord, puis sans position
         nearby.sort(key=lambda u: (
             u.get('distance_km') is None,
             u.get('distance_km') or 9999,
         ))
 
         return nearby[:50]
-
-    @database_sync_to_async
-    def _get_driver_profile(self, session_id):
-        """
-        Récupère is_verified et profile_photo_url depuis DriverProfile.
-        Retourne un dict vide si le profil n'existe pas ou si l'import échoue.
-        """
-        try:
-            from core_apps.chat.models import DriverProfile
-            profile = DriverProfile.objects.filter(session_id=session_id).first()
-            if not profile:
-                return {}
-            return {
-                'is_verified':       profile.is_verified,
-                'profile_photo_url': profile.profile_photo.url if profile.profile_photo else None,
-            }
-        except Exception:
-            return {}
