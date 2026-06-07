@@ -171,7 +171,16 @@ class NearbyConsumer(AsyncWebsocketConsumer):
             if not profile:
                 logger.debug(f'[Nearby] No DriverProfile for {session_id[:8]}')
                 return {'is_verified': False, 'profile_photo_url': None}
-
+            
+            logger.info(
+                profile
+            )
+            logger.info(
+                profile.profile_photo
+            )
+            logger.info(
+                profile.profile_photo.name
+            )
             # Construire l'URL absolue sans request
             photo_url = None
             if profile.profile_photo and profile.profile_photo.name:
