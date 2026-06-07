@@ -167,11 +167,6 @@ class NearbyConsumer(AsyncWebsocketConsumer):
             from core_apps.chat.models import DriverProfile
 
             profile = DriverProfile.objects.filter(session_id=session_id).first()
-
-            if not profile:
-                logger.debug(f'[Nearby] No DriverProfile for {session_id[:8]}')
-                return {'is_verified': False, 'profile_photo_url': None}
-            
             logger.info(
                 profile
             )
@@ -181,6 +176,11 @@ class NearbyConsumer(AsyncWebsocketConsumer):
             logger.info(
                 profile.profile_photo.name
             )
+            if not profile:
+                logger.debug(f'[Nearby] No DriverProfile for {session_id[:8]}')
+                return {'is_verified': False, 'profile_photo_url': None}
+            
+
             # Construire l'URL absolue sans request
             photo_url = None
             if profile.profile_photo and profile.profile_photo.name:

@@ -15,33 +15,52 @@ import uuid
 
 from .models import Room, Message, Media, Reaction, Report, DriverProfile
 
+# core_apps/chat/views.py  — version corrigée
+#
+# CHANGEMENT CLÉ : _get_session_id() lit en priorité le header X-Session-Id
+# qui contient identity.session_id (même valeur que le WebSocket).
+# Le cookie Django sessionid n'est PLUS utilisé pour DriverProfile.
+
+from django.conf import settings
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.parsers import MultiPartParser, FormParser
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from .models import DriverProfile
+
 
 def _get_session_id(request):
-    """Récupère le session_id depuis le cookie ou le header."""
+    """
+    Lit le session_id dans l'ordre de priorité :
+    1. Header X-Session-Id  ← envoyé par driverAPI (= identity.session_id du WS)
+    2. Body 'session_id'    ← fallback formulaire
+    Le cookie Django sessionid n'est PAS utilisé : il est différent de
+    l'identity.session_id envoyé au WebSocket.
+    """
     return (
-        request.COOKIES.get('sessionid')
-        or request.headers.get('X-Session-Id')
+        request.headers.get('X-Session-Id')
         or request.data.get('session_id')
         or ''
-    )
+    ).strip()
+
+
+def _build_photo_url(request, profile):
+    if not profile.profile_photo or not profile.profile_photo.name:
+        return None
+    return request.build_absolute_uri(profile.profile_photo.url)
 
 
 class DriverProfileView(APIView):
-    """
-    GET  /api/v1/chat/driver/profile/
-         → Retourne le profil + statut de vérification du chauffeur.
-
-    PATCH /api/v1/chat/driver/profile/
-         → Met à jour la photo de profil.
-    """
     parser_classes = [MultiPartParser, FormParser]
 
     def get(self, request):
         session_id = _get_session_id(request)
         if not session_id:
-            return Response({'error': 'session_id manquant'}, status=400)
+            return Response({'error': 'X-Session-Id manquant'}, status=400)
 
-        profile, _ = DriverProfile.objects.get_or_create(session_id=session_id)
+        profile, created = DriverProfile.objects.get_or_create(session_id=session_id)
         return Response({
             'session_id':          profile.session_id,
             'verification_status': profile.verification_status,
@@ -50,58 +69,47 @@ class DriverProfileView(APIView):
             'rejection_reason':    profile.rejection_reason,
             'submitted_at':        profile.submitted_at,
             'verified_at':         profile.verified_at,
-            'profile_photo_url': (
-                request.build_absolute_uri(profile.profile_photo.url)
-                if profile.profile_photo else None
-            ),
+            'profile_photo_url':   _build_photo_url(request, profile),
         })
 
     def patch(self, request):
         session_id = _get_session_id(request)
         if not session_id:
-            return Response({'error': 'session_id manquant'}, status=400)
+            return Response({'error': 'X-Session-Id manquant'}, status=400)
 
         profile, _ = DriverProfile.objects.get_or_create(session_id=session_id)
 
         if 'profile_photo' in request.FILES:
             profile.profile_photo = request.FILES['profile_photo']
             profile.save(update_fields=['profile_photo', 'updated_at'])
+            # Invalider le cache WebSocket → prochain update_position relit la DB
+            try:
+                from django.core.cache import cache
+                cache.delete(f'driver_profile_v1:{session_id}')
+            except Exception:
+                pass
 
         return Response({
-            'profile_photo_url': (
-                request.build_absolute_uri(profile.profile_photo.url)
-                if profile.profile_photo else None
-            ),
+            'profile_photo_url': _build_photo_url(request, profile),
         })
 
 
 class DriverDocumentsView(APIView):
-    """
-    POST /api/v1/chat/driver/documents/
-         → Soumet les pièces d'identité pour vérification.
-         Body (multipart) :
-           - id_document_type  : 'national_id' | 'passport' | 'driving_license' | 'residence'
-           - id_document_front : fichier image
-           - id_document_back  : fichier image (optionnel selon le type)
-    """
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request):
         session_id = _get_session_id(request)
         if not session_id:
-            return Response({'error': 'session_id manquant'}, status=400)
+            return Response({'error': 'X-Session-Id manquant'}, status=400)
 
         profile, _ = DriverProfile.objects.get_or_create(session_id=session_id)
 
-        # Ne pas permettre une re-soumission si déjà approuvé
         if profile.verification_status == DriverProfile.APPROVED:
-            return Response(
-                {'error': 'Compte déjà vérifié.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return Response({'error': 'Compte déjà vérifié.'}, status=400)
 
         doc_type = request.data.get('id_document_type', 'national_id')
-        if doc_type not in dict(DriverProfile._meta.get_field('id_document_type').choices):
+        valid_types = [c[0] for c in DriverProfile._meta.get_field('id_document_type').choices]
+        if doc_type not in valid_types:
             return Response({'error': 'Type de document invalide.'}, status=400)
 
         if 'id_document_front' not in request.FILES:
@@ -112,11 +120,16 @@ class DriverDocumentsView(APIView):
         if 'id_document_back' in request.FILES:
             profile.id_document_back = request.FILES['id_document_back']
 
-        # Repasse en "pending" si précédemment refusé
         profile.verification_status = DriverProfile.PENDING
-        profile.submitted_at = timezone.now()
-        profile.rejection_reason = ''
+        profile.submitted_at        = timezone.now()
+        profile.rejection_reason    = ''
         profile.save()
+
+        try:
+            from django.core.cache import cache
+            cache.delete(f'driver_profile_v1:{session_id}')
+        except Exception:
+            pass
 
         return Response({
             'message':             'Documents soumis avec succès.',
