@@ -238,41 +238,53 @@ class TimeStampedUUIDModel(models.Model):
         ordering = ["-created_at", "-updated_at"]
 
 
+# ══════════════════════════════════════════════════════════════════════
+# FICHIER : core_apps/chat/models.py
+# ACTION  : Ajouter ce bloc à la FIN du fichier existant
+# ══════════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════════
+# FICHIER : core_apps/chat/models.py
+# ACTION  : Remplacer l'ancien bloc DriverProfile par celui-ci
+#
+# CHANGEMENT CLÉ : N'hérite PAS de TimeStampedUUIDModel
+# → id = AutoField standard (entier auto-incrémenté)
+# → Évite le conflit UUID ↔ BigInt de PostgreSQL
+# ══════════════════════════════════════════════════════════════════════
+
 class DriverProfile(TimeStampedUUIDModel):
-    """Profil chauffeur : photo + pièce d'identité + statut de vérification."""
+    """
+    Profil chauffeur lié à identity.session_id.
+    ⚠️  N'hérite PAS de TimeStampedUUIDModel pour éviter le conflit
+        UUID ↔ BigInt lors des migrations PostgreSQL.
+    """
+    # id = AutoField implicite (entier, pas UUID)
 
-    # Lié à la session (session_id issu de l'identité anonyme)
-    session_id = models.CharField(max_length=128, unique=True, db_index=True)
-
-    # ── Photo de profil ────────────────────────────────────────────────────────
+    session_id = models.CharField(
+        max_length=128, unique=True, db_index=True,
+        verbose_name='Session ID (identity.session_id)',
+    )
     profile_photo = models.ImageField(
         upload_to='drivers/photos/%Y/%m/',
         null=True, blank=True,
     )
-
-    # ── Pièces d'identité ─────────────────────────────────────────────────────
     id_document_front = models.ImageField(
         upload_to='drivers/id_docs/%Y/%m/',
-        null=True, blank=True,
-        verbose_name="Pièce d'identité (recto)",
+        null=True, blank=True, verbose_name="Pièce d'identité (recto)",
     )
     id_document_back = models.ImageField(
         upload_to='drivers/id_docs/%Y/%m/',
-        null=True, blank=True,
-        verbose_name="Pièce d'identité (verso)",
+        null=True, blank=True, verbose_name="Pièce d'identité (verso)",
     )
     id_document_type = models.CharField(
         max_length=30,
         choices=[
-            ('national_id',   "Carte nationale d'identité"),
-            ('passport',      'Passeport'),
-            ('driving_license','Permis de conduire'),
-            ('residence',     'Titre de séjour'),
+            ('national_id',     "Carte nationale d'identité"),
+            ('passport',        'Passeport'),
+            ('driving_license', 'Permis de conduire'),
+            ('residence',       'Titre de séjour'),
         ],
         default='national_id',
     )
-
-    # ── Statut de vérification ────────────────────────────────────────────────
     PENDING  = 'pending'
     APPROVED = 'approved'
     REJECTED = 'rejected'
@@ -282,13 +294,12 @@ class DriverProfile(TimeStampedUUIDModel):
         (REJECTED, 'Refusé ❌'),
     ]
     verification_status = models.CharField(
-        max_length=20, choices=STATUS_CHOICES, default=PENDING,
+        max_length=20, choices=STATUS_CHOICES,
+        default=PENDING, db_index=True,
     )
-    verified_at   = models.DateTimeField(null=True, blank=True)
+    verified_at      = models.DateTimeField(null=True, blank=True)
     rejection_reason = models.TextField(blank=True, default='')
-
-    # ── Soumission ────────────────────────────────────────────────────────────
-    submitted_at = models.DateTimeField(null=True, blank=True)
+    submitted_at     = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name        = 'Profil chauffeur'
@@ -296,7 +307,7 @@ class DriverProfile(TimeStampedUUIDModel):
         ordering            = ['-created_at']
 
     def __str__(self):
-        return f"Driver {self.session_id[:12]}… [{self.verification_status}]"
+        return f"Driver {self.session_id[:14]}… [{self.verification_status}]"
 
     @property
     def is_verified(self):

@@ -33,34 +33,25 @@ from .models import DriverProfile
 
 def _get_session_id(request):
     """
-    Lit le session_id dans l'ordre de priorité :
-    1. Header X-Session-Id  ← envoyé par driverAPI (= identity.session_id du WS)
-    2. Body 'session_id'    ← fallback formulaire
-    Le cookie Django sessionid n'est PAS utilisé : il est différent de
-    l'identity.session_id envoyé au WebSocket.
+    Lit X-Session-Id (= identity.session_id du mobile, même valeur que le WS).
+    C'est le seul ID valide pour lier un DriverProfile au NearbyConsumer.
     """
-    return (
-        request.headers.get('X-Session-Id')
-        or request.data.get('session_id')
-        or ''
+    sid = (
+        request.headers.get('X-Session-Id', '')
+        or request.data.get('session_id', '')
     ).strip()
-
-
-def _build_photo_url(request, profile):
-    if not profile.profile_photo or not profile.profile_photo.name:
-        return None
-    return request.build_absolute_uri(profile.profile_photo.url)
-
-
+    return sid
+ 
+ 
 class DriverProfileView(APIView):
     parser_classes = [MultiPartParser, FormParser]
-
+ 
     def get(self, request):
         session_id = _get_session_id(request)
         if not session_id:
-            return Response({'error': 'X-Session-Id manquant'}, status=400)
-
-        profile, created = DriverProfile.objects.get_or_create(session_id=session_id)
+            return Response({'error': 'Header X-Session-Id manquant'}, status=400)
+ 
+        profile, _ = DriverProfile.objects.get_or_create(session_id=session_id)
         return Response({
             'session_id':          profile.session_id,
             'verification_status': profile.verification_status,
@@ -69,68 +60,73 @@ class DriverProfileView(APIView):
             'rejection_reason':    profile.rejection_reason,
             'submitted_at':        profile.submitted_at,
             'verified_at':         profile.verified_at,
-            'profile_photo_url':   _build_photo_url(request, profile),
+            'profile_photo_url': (
+                request.build_absolute_uri(profile.profile_photo.url)
+                if profile.profile_photo else None
+            ),
         })
-
+ 
     def patch(self, request):
         session_id = _get_session_id(request)
         if not session_id:
-            return Response({'error': 'X-Session-Id manquant'}, status=400)
-
+            return Response({'error': 'Header X-Session-Id manquant'}, status=400)
+ 
         profile, _ = DriverProfile.objects.get_or_create(session_id=session_id)
-
+ 
         if 'profile_photo' in request.FILES:
             profile.profile_photo = request.FILES['profile_photo']
             profile.save(update_fields=['profile_photo', 'updated_at'])
-            # Invalider le cache WebSocket → prochain update_position relit la DB
+            # ── Invalider le cache WS → rechargement au prochain update_position
             try:
                 from django.core.cache import cache
                 cache.delete(f'driver_profile_v1:{session_id}')
             except Exception:
                 pass
-
+ 
         return Response({
-            'profile_photo_url': _build_photo_url(request, profile),
+            'profile_photo_url': (
+                request.build_absolute_uri(profile.profile_photo.url)
+                if profile.profile_photo else None
+            ),
         })
-
-
+ 
+ 
 class DriverDocumentsView(APIView):
     parser_classes = [MultiPartParser, FormParser]
-
+ 
     def post(self, request):
         session_id = _get_session_id(request)
         if not session_id:
-            return Response({'error': 'X-Session-Id manquant'}, status=400)
-
+            return Response({'error': 'Header X-Session-Id manquant'}, status=400)
+ 
         profile, _ = DriverProfile.objects.get_or_create(session_id=session_id)
-
+ 
         if profile.verification_status == DriverProfile.APPROVED:
             return Response({'error': 'Compte déjà vérifié.'}, status=400)
-
+ 
         doc_type = request.data.get('id_document_type', 'national_id')
         valid_types = [c[0] for c in DriverProfile._meta.get_field('id_document_type').choices]
         if doc_type not in valid_types:
             return Response({'error': 'Type de document invalide.'}, status=400)
-
+ 
         if 'id_document_front' not in request.FILES:
-            return Response({'error': 'Le recto de la pièce est obligatoire.'}, status=400)
-
+            return Response({'error': 'Le recto est obligatoire.'}, status=400)
+ 
         profile.id_document_type  = doc_type
         profile.id_document_front = request.FILES['id_document_front']
         if 'id_document_back' in request.FILES:
             profile.id_document_back = request.FILES['id_document_back']
-
         profile.verification_status = DriverProfile.PENDING
         profile.submitted_at        = timezone.now()
         profile.rejection_reason    = ''
         profile.save()
-
+ 
         try:
             from django.core.cache import cache
             cache.delete(f'driver_profile_v1:{session_id}')
         except Exception:
             pass
-
+ 
         return Response({
             'message':             'Documents soumis avec succès.',
             'verification_status': profile.verification_status,

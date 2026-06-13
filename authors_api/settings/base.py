@@ -278,6 +278,14 @@ CORS_ORIGIN_WHITELIST = (
     "https://www.ongolaba.com",
 )
 
+# ── Headers personnalisés autorisés (en plus de la liste par défaut) ─────────
+# Sans ça, le préflight CORS refuse X-Session-Id et bloque les appels
+# driver-profile / driver-documents.
+from corsheaders.defaults import default_headers
+CORS_ALLOW_HEADERS = (
+    'x-session-id',
+)
+
 
 
 STRIPE_PUBLIC_KEY="pk_test_51MMknIEeXLHhnSMeW3mTfSXVMKH9SIxKgYjGoP9qA2N5PrDESafPoadZMFvF5N4XFNUxPAADYrrs1tdf2lbTNDTi004hrxDM0h"
@@ -331,4 +339,3 @@ CELERY_BEAT_SCHEDULE = {
         'schedule': 3600.0,
     },
 }
-

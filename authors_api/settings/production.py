@@ -58,6 +58,7 @@ DEFAULT_FROM_EMAIL = env(
 )
 
 SITE_NAME = "Ongolaba"
+BASE_URL = "https://api.ongolaba.com"
 
 SERVER_EMAIL = env("DJANGO_SERVER_EMAIL", default=DEFAULT_FROM_EMAIL)
 
