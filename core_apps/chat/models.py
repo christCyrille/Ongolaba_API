@@ -316,3 +316,78 @@ class DriverProfile(TimeStampedUUIDModel):
     @property
     def has_submitted_docs(self):
         return bool(self.id_document_front)
+    
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# AJOUTS À FAIRE DANS core_apps/chat/models.py
+# ═══════════════════════════════════════════════════════════════════════════════
+#
+# Ce fichier n'est PAS à copier tel quel : il indique les modifications à
+# appliquer dans le fichier models.py existant de l'app `chat`.
+
+# ─── 1. AJOUTER ce champ au modèle `DriverProfile` ───────────────────────────
+# (place-le à côté des autres champs identitaires)
+
+phone = models.CharField(
+    max_length=20,
+    blank=True,
+    db_index=True,
+    help_text="Numéro de téléphone du chauffeur (format E.164, ex: +237612345678). "
+              "Utilisé pour la récupération de compte via WhatsApp.",
+)
+
+
+# ─── 2. AJOUTER ce nouveau modèle EN FIN DE FICHIER ─────────────────────────
+
+class DriverPhoneOTP(models.Model):
+    """
+    Code OTP envoyé par WhatsApp pour permettre à un chauffeur déjà vérifié
+    de récupérer son compte depuis un nouvel appareil.
+
+    Flow :
+      1. Sur l'appareil d'origine, le chauffeur a saisi son téléphone
+         (DriverProfile.phone) au moment de compléter son profil.
+      2. Sur un nouvel appareil, il déclenche la récupération :
+         → crée un DriverPhoneOTP avec son nouveau session_id
+         → le code est envoyé via WhatsApp à son téléphone
+      3. Il saisit le code reçu :
+         → si valide et non expiré, on transfère DriverProfile.session_id
+           vers le nouveau session_id.
+    """
+    phone           = models.CharField(max_length=20, db_index=True)
+    code_hash       = models.CharField(max_length=128)
+    new_session_id  = models.CharField(max_length=64, db_index=True)
+    created_at      = models.DateTimeField(auto_now_add=True)
+    expires_at      = models.DateTimeField()
+    attempts        = models.PositiveSmallIntegerField(default=0)
+    used            = models.BooleanField(default=False)
+    ip_address      = models.GenericIPAddressField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['phone', 'used', 'expires_at']),
+        ]
+
+    def __str__(self):
+        return f"OTP {self.phone} → {self.new_session_id[:8]}... (used={self.used})"
+
+    @property
+    def is_expired(self):
+        from django.utils import timezone
+        return timezone.now() >= self.expires_at
+
+    @property
+    def is_valid(self):
+        return not self.used and not self.is_expired and self.attempts < 5
+
+
+# ─── 3. MIGRATION ────────────────────────────────────────────────────────────
+# Après avoir ajouté ces modifs, dans le conteneur :
+#
+#   docker compose -f local.yml exec api python manage.py makemigrations chat
+#   docker compose -f local.yml exec api python manage.py migrate
+#
+# Vérifie que la migration générée contient :
+#   - AddField : DriverProfile.phone
+#   - CreateModel : DriverPhoneOTP

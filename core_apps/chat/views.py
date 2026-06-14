@@ -21,14 +21,15 @@ from .models import Room, Message, Media, Reaction, Report, DriverProfile
 # qui contient identity.session_id (même valeur que le WebSocket).
 # Le cookie Django sessionid n'est PLUS utilisé pour DriverProfile.
 
-from django.conf import settings
-from django.utils import timezone
-from rest_framework import status
-from rest_framework.parsers import MultiPartParser, FormParser
-from rest_framework.response import Response
-from rest_framework.views import APIView
+# ─── Utilitaires ─────────────────────────────────────────────────────────────
 
-from .models import DriverProfile
+def _get_client_ip(request):
+    xff = request.META.get('HTTP_X_FORWARDED_FOR')
+    if xff:
+        return xff.split(',')[0].strip()
+    return request.META.get('REMOTE_ADDR', '')
+
+
 
 
 def _get_session_id(request):
@@ -42,55 +43,255 @@ def _get_session_id(request):
     ).strip()
     return sid
  
- 
+# ═══════════════════════════════════════════════════════════════════════════════
+# AJOUTS POUR core_apps/chat/views.py
+# ═══════════════════════════════════════════════════════════════════════════════
+# Trois nouvelles vues + une mise à jour de DriverProfileView.patch pour
+# accepter le téléphone du chauffeur.
+
+import random
+from datetime import timedelta
+from django.contrib.auth.hashers import make_password, check_password
+from django.core.cache import cache
+from django.db import transaction
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from .models import DriverProfile, DriverPhoneOTP
+from .whatsapp import send_whatsapp_otp, normalize_phone
+
+
+# ─── 1. MISE À JOUR de DriverProfileView ─────────────────────────────────────
+# Dans la méthode patch() existante, accepter aussi le champ `phone`.
+# Voici le PATCH complet à utiliser :
+
 class DriverProfileView(APIView):
-    parser_classes = [MultiPartParser, FormParser]
- 
+    """
+    GET  : renvoie le profil chauffeur courant (statut, photo, téléphone).
+    PATCH: met à jour la photo et/ou le téléphone.
+    """
+    parser_classes = [__import__('rest_framework.parsers', fromlist=['MultiPartParser', 'FormParser']).MultiPartParser,
+                      __import__('rest_framework.parsers', fromlist=['MultiPartParser', 'FormParser']).FormParser]
+
     def get(self, request):
         session_id = _get_session_id(request)
         if not session_id:
             return Response({'error': 'Header X-Session-Id manquant'}, status=400)
- 
         profile, _ = DriverProfile.objects.get_or_create(session_id=session_id)
         return Response({
             'session_id':          profile.session_id,
             'verification_status': profile.verification_status,
             'is_verified':         profile.is_verified,
             'has_submitted_docs':  profile.has_submitted_docs,
-            'rejection_reason':    profile.rejection_reason,
+            'rejection_reason':    profile.rejection_reason or '',
             'submitted_at':        profile.submitted_at,
             'verified_at':         profile.verified_at,
-            'profile_photo_url': (
-                request.build_absolute_uri(profile.profile_photo.url)
-                if profile.profile_photo else None
-            ),
+            'profile_photo_url':   profile.profile_photo.url if profile.profile_photo else None,
+            'phone':               profile.phone or '',
+            'phone_registered':    bool(profile.phone),
         })
- 
+
     def patch(self, request):
         session_id = _get_session_id(request)
         if not session_id:
             return Response({'error': 'Header X-Session-Id manquant'}, status=400)
- 
+
         profile, _ = DriverProfile.objects.get_or_create(session_id=session_id)
- 
+        changed = False
+
+        # ─── Photo ───────────────────────────────────────────────────────
         if 'profile_photo' in request.FILES:
             profile.profile_photo = request.FILES['profile_photo']
-            profile.save(update_fields=['profile_photo', 'updated_at'])
-            # ── Invalider le cache WS → rechargement au prochain update_position
-            try:
-                from django.core.cache import cache
-                cache.delete(f'driver_profile_v1:{session_id}')
-            except Exception:
-                pass
- 
+            changed = True
+
+        # ─── Téléphone (NOUVEAU) ─────────────────────────────────────────
+        # Accepter et normaliser le téléphone, le sauver sur ce profil.
+        if 'phone' in request.data:
+            raw_phone = request.data.get('phone', '')
+            phone = normalize_phone(raw_phone)
+            if raw_phone and not phone:
+                return Response({'error': 'Numéro de téléphone invalide. '
+                                          'Utilise le format international, ex: +237612345678.'},
+                                status=400)
+            profile.phone = phone or ''
+            changed = True
+
+        if changed:
+            profile.save()
+            cache.delete(f'driver_profile_v1:{session_id}')
+
         return Response({
-            'profile_photo_url': (
-                request.build_absolute_uri(profile.profile_photo.url)
-                if profile.profile_photo else None
-            ),
+            'profile_photo_url': profile.profile_photo.url if profile.profile_photo else None,
+            'phone':             profile.phone or '',
         })
- 
- 
+
+
+# ─── 2. NOUVELLE VUE : demander un code OTP ──────────────────────────────────
+
+class DriverRecoveryRequestView(APIView):
+    """
+    POST /api/v1/chat/driver/recover/request/
+
+    Body: { "phone": "+237612345678" }
+
+    Sur le nouvel appareil, le chauffeur demande l'envoi d'un code OTP
+    par WhatsApp à un téléphone qu'il a déjà associé à son compte.
+
+    Toujours répond 200 même si le téléphone n'existe pas (anti-énumération).
+    Rate-limit : 1 demande / 60 secondes / téléphone.
+    """
+    def post(self, request):
+        new_session_id = _get_session_id(request)
+        if not new_session_id:
+            return Response({'error': 'Header X-Session-Id manquant'}, status=400)
+
+        phone = normalize_phone(request.data.get('phone', ''))
+        if not phone:
+            return Response({'error': 'Numéro de téléphone invalide.'}, status=400)
+
+        # Rate limit par téléphone (anti-spam)
+        rate_key = f'otp_rate:{phone}'
+        if cache.get(rate_key):
+            return Response(
+                {'error': 'Veuillez patienter avant de redemander un code.'},
+                status=429
+            )
+        cache.set(rate_key, 1, 60)  # 1 minute
+
+        # Rate limit global par IP (anti-bruteforce)
+        client_ip = _get_client_ip(request)
+        ip_key = f'otp_ip_rate:{client_ip}'
+        attempts_today = cache.get(ip_key, 0)
+        if attempts_today > 10:
+            return Response({'error': 'Trop de demandes. Réessaie plus tard.'},
+                            status=429)
+        cache.set(ip_key, attempts_today + 1, 86400)  # 24h
+
+        # Récupérer le profil cible — réponse identique si introuvable (anti-énum.)
+        target = DriverProfile.objects.filter(
+            phone=phone,
+            verification_status=DriverProfile.APPROVED,
+        ).first()
+
+        if target:
+            # Invalider d'éventuels OTP en cours pour ce téléphone
+            DriverPhoneOTP.objects.filter(phone=phone, used=False).update(used=True)
+
+            # Générer un code à 6 chiffres
+            code = f'{random.randint(0, 999999):06d}'
+            DriverPhoneOTP.objects.create(
+                phone=phone,
+                code_hash=make_password(code),
+                new_session_id=new_session_id,
+                expires_at=timezone.now() + timedelta(minutes=10),
+                ip_address=client_ip,
+            )
+            # Envoyer par WhatsApp (langue préférée du client si dispo)
+            lang = (request.headers.get('Accept-Language', 'fr')[:2] or 'fr').lower()
+            send_whatsapp_otp(phone, code, lang=lang)
+
+        # Réponse uniforme — ne révèle pas si le compte existe
+        return Response({
+            'message': 'Si un compte est associé à ce numéro, un code a été envoyé via WhatsApp.',
+            'expires_in_seconds': 600,
+        })
+
+
+# ─── 3. NOUVELLE VUE : vérifier le code OTP et transférer le profil ──────────
+
+class DriverRecoveryVerifyView(APIView):
+    """
+    POST /api/v1/chat/driver/recover/verify/
+
+    Body: { "phone": "+237612345678", "code": "123456" }
+
+    Vérifie le code OTP et transfère le DriverProfile du chauffeur vers
+    le nouveau session_id (celui du header X-Session-Id).
+    """
+    def post(self, request):
+        new_session_id = _get_session_id(request)
+        if not new_session_id:
+            return Response({'error': 'Header X-Session-Id manquant'}, status=400)
+
+        phone = normalize_phone(request.data.get('phone', ''))
+        code = str(request.data.get('code', '')).strip()
+
+        if not phone or not code.isdigit() or len(code) != 6:
+            return Response({'error': 'Téléphone ou code invalide.'}, status=400)
+
+        otp = DriverPhoneOTP.objects.filter(
+            phone=phone,
+            new_session_id=new_session_id,
+            used=False,
+        ).order_by('-created_at').first()
+
+        if not otp or not otp.is_valid:
+            return Response({'error': 'Code invalide ou expiré.'}, status=400)
+
+        otp.attempts += 1
+
+        if not check_password(code, otp.code_hash):
+            otp.save()
+            remaining = max(0, 5 - otp.attempts)
+            return Response(
+                {'error': 'Code incorrect.', 'attempts_remaining': remaining},
+                status=400
+            )
+
+        # ─── Code OK : transférer le DriverProfile ───────────────────────
+        with transaction.atomic():
+            profile = DriverProfile.objects.select_for_update().filter(
+                phone=phone, verification_status=DriverProfile.APPROVED
+            ).first()
+            if not profile:
+                otp.used = True
+                otp.save()
+                return Response({'error': 'Compte introuvable.'}, status=404)
+
+            old_session_id = profile.session_id
+
+            # Si un DriverProfile vide existe déjà pour le nouveau session_id,
+            # on le supprime pour éviter le conflit d'unicité.
+            DriverProfile.objects.filter(session_id=new_session_id)\
+                                 .exclude(pk=profile.pk).delete()
+
+            profile.session_id = new_session_id
+            profile.save()
+
+            otp.used = True
+            otp.save()
+
+        # Invalider les caches des deux session_id
+        cache.delete(f'driver_profile_v1:{old_session_id}')
+        cache.delete(f'driver_profile_v1:{new_session_id}')
+
+        return Response({
+            'message':             'Compte récupéré avec succès.',
+            'session_id':          profile.session_id,
+            'verification_status': profile.verification_status,
+            'is_verified':         profile.is_verified,
+            'profile_photo_url':   profile.profile_photo.url if profile.profile_photo else None,
+            'phone':               profile.phone,
+        })
+
+
+# ─── URLs (à AJOUTER dans core_apps/chat/urls.py) ─────────────────────────────
+"""
+from .views import (
+    DriverProfileView, DriverDocumentsView,
+    DriverRecoveryRequestView, DriverRecoveryVerifyView,
+)
+
+urlpatterns += [
+    path('driver/profile/',         DriverProfileView.as_view(),         name='driver-profile'),
+    path('driver/documents/',       DriverDocumentsView.as_view(),       name='driver-documents'),
+    path('driver/recover/request/', DriverRecoveryRequestView.as_view(), name='driver-recover-request'),
+    path('driver/recover/verify/',  DriverRecoveryVerifyView.as_view(),  name='driver-recover-verify'),
+]
+""" 
+
 class DriverDocumentsView(APIView):
     parser_classes = [MultiPartParser, FormParser]
  
@@ -539,3 +740,44 @@ IP : {ip}
 # Dans settings.py, ajoutez :
 # CONTACT_EMAIL = 'contact@ghost.io'
 # DEFAULT_FROM_EMAIL = 'noreply@ghost.io'
+
+
+# ══════════════════════════════════════════════════════════════════════
+# FICHIER : core_apps/chat/views.py  — ajouter cette vue
+# ══════════════════════════════════════════════════════════════════════
+
+class DeleteSessionView(APIView):
+    """
+    POST /api/v1/chat/session/delete/
+    Header requis : X-Session-Id: <identity.session_id>
+
+    Supprime côté serveur :
+    - La session Django (cookie)
+    - Le cache Redis du NearbyConsumer (nearby_v2: + active_sessions)
+    - Le cache du DriverProfile (driver_profile_v1:)
+    """
+    def post(self, request):
+        session_id = (
+            request.headers.get('X-Session-Id', '')
+            or request.data.get('session_id', '')
+        ).strip()
+
+        # 1. Vider le cache Redis lié à ce session_id
+        try:
+            from django.core.cache import cache
+            cache.delete(f'nearby_v2:{session_id}')
+            cache.delete(f'driver_profile_v1:{session_id}')
+            # Retirer de la liste des sessions actives
+            active = cache.get('nearby_active_sessions') or set()
+            active.discard(session_id)
+            cache.set('nearby_active_sessions', active, timeout=150)
+        except Exception:
+            pass
+
+        # 2. Invalider la session Django
+        try:
+            request.session.flush()
+        except Exception:
+            pass
+
+        return Response({'success': True, 'message': 'Session supprimée.'})

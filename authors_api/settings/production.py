@@ -106,3 +106,14 @@ LOGGING = {
         },
     },
 }
+
+# Option Meta (recommandé) :
+WHATSAPP_PROVIDER       = 'meta'
+WHATSAPP_META_PHONE_ID  = '...'   # depuis Meta Business
+WHATSAPP_META_TOKEN     = '...'
+
+# Option Twilio :
+WHATSAPP_PROVIDER       = 'twilio'
+TWILIO_ACCOUNT_SID      = '...'
+TWILIO_AUTH_TOKEN       = '...'
+TWILIO_WHATSAPP_FROM    = 'whatsapp:+14155238886'

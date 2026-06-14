@@ -339,3 +339,5 @@ CELERY_BEAT_SCHEDULE = {
         'schedule': 3600.0,
     },
 }
+
+WHATSAPP_PROVIDER = 'stub'   # 'stub' | 'meta' | 'twilio'

@@ -26,4 +26,5 @@ urlpatterns = [
 
         path('driver/profile/',   views.DriverProfileView.as_view(),   name='driver-profile'),
     path('driver/documents/', views.DriverDocumentsView.as_view(), name='driver-documents'),
+    path('session/delete/', views.DeleteSessionView.as_view(), name='session-delete'),
 ]
