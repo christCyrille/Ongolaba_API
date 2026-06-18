@@ -3,6 +3,8 @@ Serializers & Views REST API - Ghost.io
 """
 
 from rest_framework import serializers, viewsets, status
+from django.contrib.auth.hashers import make_password, check_password
+from django.db import transaction
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -12,8 +14,9 @@ from django.utils import timezone
 from django.core.cache import cache
 import random
 import uuid
+from .whatsapp import send_whatsapp_otp, normalize_phone
 
-from .models import Room, Message, Media, Reaction, Report, DriverProfile
+from .models import Room, Message, Media, Reaction, Report, DriverProfile, DriverPhoneOTP
 
 # core_apps/chat/views.py  — version corrigée
 #
@@ -49,18 +52,6 @@ def _get_session_id(request):
 # Trois nouvelles vues + une mise à jour de DriverProfileView.patch pour
 # accepter le téléphone du chauffeur.
 
-import random
-from datetime import timedelta
-from django.contrib.auth.hashers import make_password, check_password
-from django.core.cache import cache
-from django.db import transaction
-from django.utils import timezone
-from rest_framework import status
-from rest_framework.response import Response
-from rest_framework.views import APIView
-
-from .models import DriverProfile, DriverPhoneOTP
-from .whatsapp import send_whatsapp_otp, normalize_phone
 
 
 # ─── 1. MISE À JOUR de DriverProfileView ─────────────────────────────────────
