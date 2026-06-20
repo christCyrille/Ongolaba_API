@@ -285,17 +285,19 @@ class DriverProfile(TimeStampedUUIDModel):
         ],
         default='national_id',
     )
+    INIT  = 'init'
     PENDING  = 'pending'
     APPROVED = 'approved'
     REJECTED = 'rejected'
     STATUS_CHOICES = [
+        (INIT,  'Pas encore'),
         (PENDING,  'En attente'),
         (APPROVED, 'Vérifié ✅'),
         (REJECTED, 'Refusé ❌'),
     ]
     verification_status = models.CharField(
         max_length=20, choices=STATUS_CHOICES,
-        default=PENDING, db_index=True,
+        default=INIT, db_index=True,
     )
     verified_at      = models.DateTimeField(null=True, blank=True)
     rejection_reason = models.TextField(blank=True, default='')
