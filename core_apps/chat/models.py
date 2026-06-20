@@ -300,7 +300,13 @@ class DriverProfile(TimeStampedUUIDModel):
     verified_at      = models.DateTimeField(null=True, blank=True)
     rejection_reason = models.TextField(blank=True, default='')
     submitted_at     = models.DateTimeField(null=True, blank=True)
-
+    phone = models.CharField(
+        max_length=20,
+        blank=True,
+        db_index=True,
+        help_text="Numéro de téléphone du chauffeur (E.164, ex: +237612345678). "
+                  "Utilisé pour la récupération de compte via WhatsApp.",
+    )
     class Meta:
         verbose_name        = 'Profil chauffeur'
         verbose_name_plural = 'Profils chauffeurs'
@@ -328,13 +334,6 @@ class DriverProfile(TimeStampedUUIDModel):
 # ─── 1. AJOUTER ce champ au modèle `DriverProfile` ───────────────────────────
 # (place-le à côté des autres champs identitaires)
 
-phone = models.CharField(
-    max_length=20,
-    blank=True,
-    db_index=True,
-    help_text="Numéro de téléphone du chauffeur (format E.164, ex: +237612345678). "
-              "Utilisé pour la récupération de compte via WhatsApp.",
-)
 
 
 # ─── 2. AJOUTER ce nouveau modèle EN FIN DE FICHIER ─────────────────────────
