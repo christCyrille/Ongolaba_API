@@ -26,7 +26,6 @@ def cleanup_expired_messages():
     count = expired.count()
     expired.update(is_deleted=True)
 
-    logger.info(f'[Cleanup] {count} messages expirés supprimés')
     return {'deleted_messages': count}
 
 
@@ -52,7 +51,6 @@ def cleanup_expired_media():
         except Exception as e:
             logger.error(f'Erreur suppression média {media.id}: {e}')
 
-    logger.info(f'[Cleanup] {count} médias expirés supprimés')
     return {'deleted_media': count}
 
 
@@ -74,5 +72,4 @@ def purge_old_deleted():
     media_count = medias.count()
     medias.delete()
 
-    logger.info(f'[Purge] {msg_count} messages, {media_count} médias purgés définitivement')
     return {'purged_messages': msg_count, 'purged_media': media_count}

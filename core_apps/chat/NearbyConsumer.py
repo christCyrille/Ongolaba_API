@@ -85,11 +85,7 @@ class NearbyConsumer(AsyncWebsocketConsumer):
         if driver_info is None:
             driver_info = await self._get_driver_profile(session_id)
             cache.set(driver_cache_key, driver_info, timeout=60)
-            logger.info(
-                f'[Nearby] driver_info loaded from DB for {session_id[:8]}: '
-                f'verified={driver_info.get("is_verified")} '
-                f'photo={"yes" if driver_info.get("profile_photo_url") else "no"}'
-            )
+
 
         # ── Construire le profil ──────────────────────────────────────────────
         share_contact = bool(data.get('share_contact', True))
@@ -118,17 +114,9 @@ class NearbyConsumer(AsyncWebsocketConsumer):
         cache.set(f'{NEARBY_PREFIX}{session_id}', user_data, timeout=NEARBY_TTL)
         await self._add_to_active(session_id)
 
-        logger.info(
-            f'[Nearby] Stored {session_id[:8]} ({user_data["role"]}) '
-            f'pos={has_position} verified={user_data["is_verified"]} '
-            f'photo={"yes" if user_data["profile_photo_url"] else "no"}'
-        )
-
         # ── Récupérer les utilisateurs à proximité ────────────────────────────
         radius_km = float(data.get('radius_km', 15))
         nearby = await self._get_nearby_users(lat, lng, radius_km, session_id, has_position)
-
-        logger.info(f'[Nearby] Returning {len(nearby)} users to {session_id[:8]}')
 
         await self.send(text_data=json.dumps({
             'type':        'nearby_users',
@@ -165,25 +153,11 @@ class NearbyConsumer(AsyncWebsocketConsumer):
 
         Retourne toujours un dict — jamais None.
         """
-        logger.info(
-                session_id
-            )
-        
-        logger.info(
-                DriverProfile.objects.filter(session_id=session_id).first()
-            )
+
         try:
 
             profile = DriverProfile.objects.filter(session_id=session_id).first()
-            logger.info(
-                profile
-            )
-            logger.info(
-                profile.profile_photo
-            )
-            logger.info(
-                profile.profile_photo.name
-            )
+
             if not profile:
                 logger.debug(f'[Nearby] No DriverProfile for {session_id[:8]}')
                 return {'is_verified': False, 'profile_photo_url': None}
@@ -196,11 +170,6 @@ class NearbyConsumer(AsyncWebsocketConsumer):
                 media = settings.MEDIA_URL.rstrip('/')
                 name  = profile.profile_photo.name.lstrip('/')
                 photo_url = f"{base}{media}/{name}"
-
-            logger.info(
-                f'[Nearby] DriverProfile found for {session_id[:8]}: '
-                f'status={profile.verification_status} photo_url={photo_url}'
-            )
 
             return {
                 'is_verified':       profile.is_verified,
@@ -221,11 +190,6 @@ class NearbyConsumer(AsyncWebsocketConsumer):
         - Si has_position=False → retourne TOUS les utilisateurs actifs (sans distance)
         """
         active_sessions = cache.get(ACTIVE_SESSIONS) or set()
-
-        logger.info(
-            f'[Nearby] Active sessions: {len(active_sessions)} | '
-            f'has_position={has_position}'
-        )
 
         nearby    = []
         stale_ids = set()

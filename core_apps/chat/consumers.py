@@ -43,7 +43,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
             'online_count': await self.get_online_count(),
         })
 
-        logger.info(f'WebSocket connected: {self.session_id[:8]} -> #{self.room_slug}')
 
     async def disconnect(self, close_code):
         await self.channel_layer.group_discard(self.room_group_name, self.channel_name)
@@ -55,7 +54,6 @@ class ChatConsumer(AsyncWebsocketConsumer):
             })
         except Exception:
             pass
-        logger.info(f'WebSocket disconnected: {self.session_id[:8]} from #{self.room_slug}')
 
     async def receive(self, text_data):
         try:
